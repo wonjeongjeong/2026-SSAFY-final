@@ -1,0 +1,71 @@
+@media (max-width: 780px) {
+  .workspace { grid-template-columns: minmax(0, 1fr); }
+  .sidebar,
+  .content-column { min-width: 0; }
+
+  .site-header { gap: 18px; }
+  .site-header nav { gap: 16px; font-size: 13px; }
+  .site-header nav a { min-height: 44px; }
+  .intro-copy { font-size: 13px; }
+  .planner-card { padding: 18px; }
+  .card-heading h2 { font-size: 17px; }
+  .station-field label,
+  .field-label,
+  .option-fields label,
+  .setting-label { font-size: 13px; }
+  .station-field input { min-height: 44px; }
+  .date-input,
+  .option-fields select,
+  .setting-label select,
+  .override-fields input { min-width: 0; min-height: 44px; font-size: 16px; }
+  .option-fields { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .suggestions { top: 100%; }
+  .suggestion { min-height: 44px; }
+  .suggestion small { flex-wrap: wrap; justify-content: flex-end; }
+  .time-shortcuts button,
+  .toggle-row,
+  .quick-routes button,
+  .simulation-settings summary,
+  .override-fields button,
+  .journey-tabs button { min-height: 44px; font-size: 13px; }
+  .form-footnote,
+  .toggle-row small,
+  .quick-routes small { font-size: 11px; }
+
+  .live-status { flex-wrap: wrap; font-size: 12px; }
+  .live-status button { min-height: 44px; }
+  .journey-option,
+  .itinerary { padding: 14px; }
+  .ride-content,
+  .collector-note { overflow-wrap: anywhere; }
+  .map-header { padding: 16px; }
+  #line-filters button,
+  #line-filters .all-lines { min-width: 44px; min-height: 44px; font-size: 11px; }
+  .map-toolbar { flex-wrap: wrap; gap: 4px 8px; margin: 0 12px 6px; }
+  .selection-mode button,
+  .map-toolbar .text-button { min-height: 44px; font-size: 12px; }
+  .map-viewport { min-height: 300px; }
+  .zoom-controls { transform: none; }
+  .zoom-controls button { width: 44px; height: 44px; }
+  .site-footer p,
+  .site-footer button { font-size: 11px; }
+  .site-footer button { min-height: 44px; }
+  dialog { max-height: calc(100dvh - 32px); padding: 24px 18px; }
+  dialog h2 { font-size: 19px; }
+  .dialog-close { min-width: 44px; min-height: 44px; top: 4px; right: 4px; }
+}
+
+@media (max-width: 540px) {
+  .header-right { display: none; }
+  .site-header { justify-content: space-between; height: 60px; }
+  .site-header nav { gap: 12px; }
+  main { padding-inline: 12px; }
+  .intro { padding: 22px 2px 18px; }
+  .station-fields { padding-right: 54px; }
+  .station-inputs { display: block; }
+  .station-field,
+  .station-field + .station-field { padding: 8px 0; }
+  .swap-button { left: auto; top: 50%; width: 44px; height: 44px; transform: translateY(-50%); }
+  .option-times { gap: 8px; flex-wrap: wrap; }
+  .option-times strong { font-size: 26px; }
+}
