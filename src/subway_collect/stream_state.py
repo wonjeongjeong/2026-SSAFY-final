@@ -4,6 +4,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import logging
 from pathlib import Path
+import threading
 import time
 from datetime import timedelta
 
@@ -110,6 +111,7 @@ def snapshot(cache, current=None, store=None):
 
 def serve(cache, port, store):
     history_cache={'expires':0,'values':[]}
+    history_lock=threading.Lock()
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self):
             if self.path != '/snapshot':
@@ -117,9 +119,10 @@ def serve(cache, port, store):
                 return
             try:
                 current=now()
-                if time.monotonic()>=history_cache['expires']:
-                    history_cache['values']=snapshot(cache,current,store).get('historical_delays',[])
-                    history_cache['expires']=time.monotonic()+300
+                with history_lock:
+                    if time.monotonic()>=history_cache['expires']:
+                        history_cache['values']=snapshot(cache,current,store).get('historical_delays',[])
+                        history_cache['expires']=time.monotonic()+300
                 value=snapshot(cache,current)
                 value['historical_delays']=history_cache['values']
                 status=200
