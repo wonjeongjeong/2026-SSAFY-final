@@ -52,7 +52,13 @@ class Search:
         self.policy=policy;self.now=now;self.deadline=deadline
         self.max_transfers=max_transfers;self.skip=skip
         self.departures=defaultdict(list);self.threshold_cache={}
+        self.runs_by_station=defaultdict(list)
+        self.runs_by_id={}
         for r in self.runs:
+            self.runs_by_id[r['id']]=r
+            stations={s['station'] for s in r['stops']}
+            for station in stations:
+                self.runs_by_station[station].append(r)
             for s in r['stops']:
                 if s['can_board']:
                     self.departures[(s['station'],r['line'],r['direction'])].append(s['departure'])
@@ -101,7 +107,9 @@ class Search:
             following=defaultdict(list)
             by_station=defaultdict(list)
             for (station,_),labels in previous.items(): by_station[station].extend(labels)
-            for run in self.runs:
+            candidate_ids={r['id'] for station in by_station for r in self.runs_by_station.get(station,())}
+            for run_id in sorted(candidate_ids):
+                run=self.runs_by_id[run_id]
                 onboard=[];onboard_signatures=set();stops=run['stops'];line=run['line']
                 indexes=range(len(stops)-1,-1,-1) if backwards else range(len(stops))
                 for i in indexes:
@@ -187,7 +195,10 @@ class Search:
             clean.update(train_no=run['number'],train_label=run['number']+' · '+('급행' if run['express'] else '일반'),
                 express=run['express'],direction_label=run['destination']+' 방면',destination_name=run['destination'],
                 board_at=iso(a['departure']),arrive_at=iso(b['arrival']),scheduled_board_at=iso(a['scheduled_departure']),scheduled_arrive_at=iso(b['scheduled_arrival']),
-                delay_seconds=b['delay_seconds'],basis='live_projection' if run.get('live_anchors') else 'timetable',board_basis=a['basis'],arrival_basis=b['basis'],source=run['source'],observed_at=a.get('observed_at') or b.get('observed_at'))
+                delay_seconds=b['delay_seconds'],
+                basis='live_projection' if run.get('live_anchors') else b['basis'],
+                board_basis=a['basis'],arrival_basis=b['basis'],source=run['source'],
+                observed_at=a.get('observed_at') or b.get('observed_at'))
             stations=[stops[0]['station']]
             for a,b in zip(stops,stops[1:]): stations.extend(map_path(segment['line_id'],a['station'],b['station'])[1:])
             clean.update(stations=stations,stop_stations=[s['station'] for s in stops])

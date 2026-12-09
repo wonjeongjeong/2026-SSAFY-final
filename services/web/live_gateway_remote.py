@@ -67,8 +67,18 @@ def collect_snapshot(store, config, client, clock):
             position_response,attempts=1,archive=False))
         if position_entry['rows'] is not None:
             positions=[row for row in positions if row['line']!=gtx]+[{'line':gtx,**row} for row in position_entry['rows']]
+    since=(now.date()-timedelta(days=30)).isoformat()
+    history_cursor=store.db.execute(
+        "SELECT line,station_name,direction,dow,substr(scheduled_at,12,2) AS hour,"
+        "avg(delay_seconds) AS delay_seconds,count(*) AS samples "
+        "FROM delays WHERE date_kst>=? AND scheduled_at IS NOT NULL "
+        "AND match_status='matched_observation_interval' AND delay_seconds BETWEEN -120 AND 1200 "
+        "GROUP BY line,station_name,direction,dow,hour", (since,))
+    history_columns=[column[0] for column in history_cursor.description]
+    historical_delays=[dict(zip(history_columns,row)) for row in history_cursor if row[6]>=2]
     return {'available':collected is not None,'fetched_at':clock().isoformat(),'collected_at':collected,
             'cached':cached,'arrivals':rows,'positions':positions,'received_rows':len(rows),'source_total':total,
+            'historical_delays':historical_delays,
             'error':None if collected else 'live_api_unavailable_or_budget_exhausted'}
 
 

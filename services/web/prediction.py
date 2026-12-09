@@ -4,7 +4,7 @@ from collections import defaultdict
 from datetime import datetime
 import re
 
-from timetable_data import API_IDS,BY_LINE_NAME,KST,normalized,station_id
+from timetable_data import API_IDS,BY_LINE_NAME,KST,STATIONS,normalized,station_id
 
 
 def parse_time(value):
@@ -30,9 +30,28 @@ def number_keys(number):
 
 def apply_live(runs,feed,now):
     now_ts=now.timestamp();index=defaultdict(list)
+    historical={}
+    for item in feed.get('historical_delays',[]):
+        key=(item.get('line'),normalized(item.get('station_name')),str(item.get('direction')),
+             item.get('dow'),str(item.get('hour')).zfill(2))
+        historical[key]=item
     copies=[]
     for run in runs:
-        copy={**run,'stops':[{**s,'scheduled_arrival':s['arrival'],'scheduled_departure':s['departure'],'basis':'timetable','delay_seconds':0} for s in run['stops']], 'live_anchors':0}
+        stops=[]
+        delay=0
+        for stop in run['stops']:
+            scheduled=datetime.fromtimestamp(stop['arrival'],KST)
+            key=(run['line'],normalized(STATIONS[stop['station']]['name']),
+                 str(run['direction']),('MON','TUE','WED','THU','FRI','SAT','SUN')[scheduled.weekday()],
+                 scheduled.strftime('%H'))
+            sample=historical.get(key)
+            if sample:
+                delay=float(sample['delay_seconds'])
+            stops.append({**stop,'scheduled_arrival':stop['arrival'],'scheduled_departure':stop['departure'],
+                'arrival':stop['arrival']+delay,'departure':stop['departure']+delay,
+                'basis':'historical_average' if sample else 'timetable','delay_seconds':round(delay),
+                'historical_samples':sample['samples'] if sample else 0})
+        copy={**run,'stops':stops,'live_anchors':0}
         copies.append(copy)
         for key in number_keys(run['number']): index[(run['line'],key)].append(copy)
     anchors=defaultdict(dict)
@@ -101,6 +120,9 @@ def apply_live(runs,feed,now):
         if previous is None or observed>previous['observed']:
             schedule=stop['scheduled_departure'] if row.get('_departure') else stop['scheduled_arrival']
             delta=predicted-schedule
+            average=stop.get('delay_seconds',0)
+            if abs(delta-average)<180:
+                continue
             anchors[run['id']][i]={'delta':delta,'observed':observed,'predicted':stop['scheduled_arrival']+delta,'position':bool(row.get('_position'))}
     for run in copies:
         values=anchors.get(run['id'])

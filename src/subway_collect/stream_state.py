@@ -5,6 +5,7 @@ import json
 import logging
 from pathlib import Path
 import time
+from datetime import timedelta
 
 from .config import Config, now, source_time
 from .derive import DelayMatcher
@@ -82,28 +83,46 @@ class Processor:
         return 'stored' if saved else 'duplicate_or_reversed'
 
 
-def snapshot(cache, current=None):
+def snapshot(cache, current=None, store=None):
     current = current or now()
     keys = cache.zrangebyscore(PREFIX+'index', current.timestamp()-FRESH, current.timestamp()+5)
     entries = [json.loads(v) for v in cache.mget(keys) if v] if keys else []
     entries = [e for e in entries if -5 <= current.timestamp()-e['observed_epoch'] <= FRESH]
     delays = [e['delay'] for e in entries if e.get('delay') and
               -5 <= (current-source_time(e['delay']['observed_at'])).total_seconds() <= FRESH]
+    history=[]
+    if store is not None:
+        since=(current.replace(hour=0,minute=0,second=0,microsecond=0)-timedelta(days=30)).date().isoformat()
+        cursor=store.db.execute(
+            "SELECT line,station_name,direction,dow,substr(scheduled_at,12,2) AS hour,"
+            "avg(delay_seconds) AS delay_seconds,count(*) AS samples "
+            "FROM delays WHERE date_kst>=? AND scheduled_at IS NOT NULL "
+            "AND match_status='matched_observation_interval' AND delay_seconds BETWEEN -120 AND 1200 "
+            "GROUP BY line,station_name,direction,dow,hour", (since,))
+        columns=[column[0] for column in cursor.description]
+        history=[dict(zip(columns,row)) for row in cursor if row[6]>=2]
     return dict(available=bool(entries), source='kafka_redis', fetched_at=current.isoformat(),
         collected_at=max((e['position']['collected_at'] for e in entries), default=None),
         arrivals=[], positions=[{**e['payload'], 'line':e['position']['line']} for e in entries],
-        delays=delays, received_rows=len(entries), source_total=len(entries),
+        delays=delays, historical_delays=history, received_rows=len(entries), source_total=len(entries),
         error=None if entries else 'no_fresh_stream_positions')
 
 
-def serve(cache, port):
+def serve(cache, port, store):
+    history_cache={'expires':0,'values':[]}
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self):
             if self.path != '/snapshot':
                 self.send_error(404)
                 return
             try:
-                value, status = snapshot(cache), 200
+                current=now()
+                if time.monotonic()>=history_cache['expires']:
+                    history_cache['values']=snapshot(cache,current,store).get('historical_delays',[])
+                    history_cache['expires']=time.monotonic()+300
+                value=snapshot(cache,current)
+                value['historical_delays']=history_cache['values']
+                status=200
             except Exception:
                 value, status = dict(available=False, positions=[], arrivals=[], delays=[], error='stream_state_unavailable'), 503
             body = dumps(value).encode('utf-8')
@@ -163,7 +182,11 @@ def main():
     args = parser.parse_args()
     cache = redis_client(args.redis_url)
     if args.command == 'serve':
-        return serve(cache, args.port)
+        store=Store(args.root,initialize=False)
+        try:
+            return serve(cache,args.port,store)
+        finally:
+            store.close()
     if args.command == 'status':
         print(dumps(snapshot(cache)))
         return
