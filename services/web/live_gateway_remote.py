@@ -79,7 +79,7 @@ def collect_snapshot(store, config, client, clock):
         "AND d.match_status='matched_observation_interval' "
         "AND d.delay_seconds BETWEEN -120 AND 1200 "
         "AND COALESCE(t.direction,s.direction) IS NOT NULL "
-        "GROUP BY d.line,d.station_name,dow,hour,direction", (since,))
+        "GROUP BY d.line,d.station_name,dow,hour,COALESCE(t.direction,s.direction)", (since,))
     history_columns=[column[0] for column in history_cursor.description]
     historical_delays=[dict(zip(history_columns,row)) for row in history_cursor if row[6]>=2]
     return {'available':collected is not None,'fetched_at':clock().isoformat(),'collected_at':collected,
