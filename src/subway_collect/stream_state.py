@@ -127,6 +127,7 @@ def serve(cache, port, store):
                 value['historical_delays']=history_cache['values']
                 status=200
             except Exception:
+                logging.exception('Stream snapshot request failed')
                 value, status = dict(available=False, positions=[], arrivals=[], delays=[], error='stream_state_unavailable'), 503
             body = dumps(value).encode('utf-8')
             self.send_response(status)
