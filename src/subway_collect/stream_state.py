@@ -185,7 +185,7 @@ def main():
     args = parser.parse_args()
     cache = redis_client(args.redis_url)
     if args.command == 'serve':
-        store=Store(args.root,initialize=False)
+        store=Store(args.root,initialize=False,check_same_thread=False)
         try:
             return serve(cache,args.port,store)
         finally:

@@ -20,11 +20,12 @@ def identity(value):
 
 
 class Store:
-    def __init__(self, root, *, initialize=True):
+    def __init__(self, root, *, initialize=True, check_same_thread=True):
         self.root = Path(root)
         self.data = self.root / 'data'
         self.data.mkdir(exist_ok=True, parents=True)
-        self.db = sqlite3.connect(self.data / 'subway.sqlite3', timeout=30)
+        self.db = sqlite3.connect(self.data / 'subway.sqlite3', timeout=30,
+                                  check_same_thread=check_same_thread)
         self.db.row_factory = sqlite3.Row
         if not initialize:
             return
