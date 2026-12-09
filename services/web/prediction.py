@@ -32,7 +32,7 @@ def apply_live(runs,feed,now):
     now_ts=now.timestamp();index=defaultdict(list)
     historical={}
     for item in feed.get('historical_delays',[]):
-        key=(item.get('line'),normalized(item.get('station_name')),str(item.get('direction')),
+        key=(item.get('line'),normalized(item.get('station_name')),
              item.get('dow'),str(item.get('hour')).zfill(2))
         historical[key]=item
     copies=[]
@@ -42,7 +42,7 @@ def apply_live(runs,feed,now):
         for stop in run['stops']:
             scheduled=datetime.fromtimestamp(stop['arrival'],KST)
             key=(run['line'],normalized(STATIONS[stop['station']]['name']),
-                 str(run['direction']),('MON','TUE','WED','THU','FRI','SAT','SUN')[scheduled.weekday()],
+                 ('MON','TUE','WED','THU','FRI','SAT','SUN')[scheduled.weekday()],
                  scheduled.strftime('%H'))
             sample=historical.get(key)
             if sample:

@@ -95,11 +95,11 @@ def snapshot(cache, current=None, store=None):
     if store is not None:
         since=(current.replace(hour=0,minute=0,second=0,microsecond=0)-timedelta(days=30)).date().isoformat()
         cursor=store.db.execute(
-            "SELECT line,station_name,direction,dow,substr(scheduled_at,12,2) AS hour,"
+            "SELECT line,station_name,dow,substr(scheduled_at,12,2) AS hour,"
             "avg(delay_seconds) AS delay_seconds,count(*) AS samples "
             "FROM delays WHERE date_kst>=? AND scheduled_at IS NOT NULL "
             "AND match_status='matched_observation_interval' AND delay_seconds BETWEEN -120 AND 1200 "
-            "GROUP BY line,station_name,direction,dow,hour", (since,))
+            "GROUP BY line,station_name,dow,hour", (since,))
         columns=[column[0] for column in cursor.description]
         history=[dict(zip(columns,row)) for row in cursor if row[6]>=2]
     return dict(available=bool(entries), source='kafka_redis', fetched_at=current.isoformat(),
