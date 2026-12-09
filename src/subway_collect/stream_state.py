@@ -93,21 +93,25 @@ def snapshot(cache, current=None, store=None):
               -5 <= (current-source_time(e['delay']['observed_at'])).total_seconds() <= FRESH]
     history=[]
     if store is not None:
-        since=(current.replace(hour=0,minute=0,second=0,microsecond=0)-timedelta(days=30)).date().isoformat()
-        cursor=store.db.execute(
-            "SELECT d.line,d.station_name,COALESCE(t.direction,s.direction) AS direction,"
-            "d.dow,substr(d.scheduled_at,12,2) AS hour,"
-            "avg(d.delay_seconds) AS delay_seconds,count(*) AS samples "
-            "FROM delays d "
-            "LEFT JOIN timetable t ON t.event_id=d.timetable_event_id "
-            "LEFT JOIN static_timetable s ON s.event_id=d.timetable_event_id "
-            "WHERE d.date_kst>=? AND d.scheduled_at IS NOT NULL "
-            "AND d.match_status='matched_observation_interval' "
-            "AND d.delay_seconds BETWEEN -120 AND 1200 "
-            "AND COALESCE(t.direction,s.direction) IS NOT NULL "
-            "GROUP BY d.line,d.station_name,dow,hour,COALESCE(t.direction,s.direction)", (since,))
-        columns=[column[0] for column in cursor.description]
-        history=[dict(zip(columns,row)) for row in cursor if row[6]>=2]
+        try:
+            store.db.execute('PRAGMA temp_store=MEMORY')
+            since=(current.replace(hour=0,minute=0,second=0,microsecond=0)-timedelta(days=30)).date().isoformat()
+            cursor=store.db.execute(
+                "SELECT d.line,d.station_name,COALESCE(t.direction,s.direction) AS direction,"
+                "d.dow,substr(d.scheduled_at,12,2) AS hour,"
+                "avg(d.delay_seconds) AS delay_seconds,count(*) AS samples "
+                "FROM delays d "
+                "LEFT JOIN timetable t ON t.event_id=d.timetable_event_id "
+                "LEFT JOIN static_timetable s ON s.event_id=d.timetable_event_id "
+                "WHERE d.date_kst>=? AND d.scheduled_at IS NOT NULL "
+                "AND d.match_status='matched_observation_interval' "
+                "AND d.delay_seconds BETWEEN -120 AND 1200 "
+                "AND COALESCE(t.direction,s.direction) IS NOT NULL "
+                "GROUP BY d.line,d.station_name,dow,hour,COALESCE(t.direction,s.direction)", (since,))
+            columns=[column[0] for column in cursor.description]
+            history=[dict(zip(columns,row)) for row in cursor if row[6]>=2]
+        except Exception:
+            logging.exception('Historical delay aggregation failed')
     return dict(available=bool(entries), source='kafka_redis', fetched_at=current.isoformat(),
         collected_at=max((e['position']['collected_at'] for e in entries), default=None),
         arrivals=[], positions=[{**e['payload'], 'line':e['position']['line']} for e in entries],
