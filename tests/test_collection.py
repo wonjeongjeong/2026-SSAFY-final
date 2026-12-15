@@ -14,6 +14,7 @@ from src.subway_collect.http import Client, SourceError
 from src.subway_collect.providers import arrival_response, position_response, public_response, seoul_open_response, public_url
 from src.subway_collect.runner import Runner
 from src.subway_collect.storage import Store, dumps
+from src.subway_collect.standard_timetable import normalize_train
 
 TUESDAY = datetime(2026, 11, 10, 18, 0, tzinfo=KST)
 
@@ -124,11 +125,41 @@ class DerivationTests(Fixture):
         self.timetable(arrival='18:02:00')
         self.assertEqual(self.delay(), ('matched_observation_interval', 30.0, 'event_observation'))
 
-    def test_train_unseen_for_30_minutes_is_first_seen(self):
+    def test_train_from_earlier_collection_window_is_first_seen(self):
         self.seen(0,'1','역삼')
-        self.seen(1801,'1','강남')
-        self.timetable(arrival='18:30:00')
+        self.seen(4*3600+1,'1','강남')
+        self.timetable(arrival='22:00:00')
         self.assertEqual(self.delay()[0], 'first_seen')
+
+    def test_long_gap_inside_window_still_counts(self):
+        # 공항철도 직통: 서울역 출발 후 45분 동안 중간역 기록이 없다
+        self.seen(0,'2','역삼')
+        self.seen(2700,'1','강남')
+        self.timetable(arrival='18:44:00')
+        self.assertEqual(self.delay()[:2], ('matched_observation_interval', 60.0))
+
+    def standard_timetable(self, train='E2001', destination='성수', origin='시청', arrival='18:02:00'):
+        with self.store.db:
+            self.store.insert('static_timetable',dict(event_id='std-'+train+destination,source='표준',source_sha256='x',
+                valid_from='2026-06-01',day_type='평일',line='9호선',train_no=normalize_train(train),station_name='강남',
+                direction='*',arrival_time=arrival,payload_json=dumps({'dptreStnNm':origin,'arvlStnNm':destination}),
+                loaded_at='2026-12-15T00:00:00+09:00'))
+
+    def seen9(self, seconds, status, station, **extra):
+        row = dict(self.row(seconds,status), statnNm=station, statnId='id-'+station, statnTnm='성수', **extra)
+        save_positions(self.store,self.config,[row],TUESDAY+timedelta(seconds=seconds+1),'9호선')
+
+    def test_standard_timetable_matches_by_number_and_terminal_without_direction(self):
+        self.seen9(0,'1','역삼')
+        self.seen9(150,'1','강남')           # 위치 열차번호 '2001' ↔ 시간표 'E2001', 종착역 성수 일치
+        self.standard_timetable()
+        self.assertEqual(self.delay()[:2], ('matched_observation_interval', 30.0))
+
+    def test_standard_timetable_refuses_other_terminal(self):
+        self.seen9(0,'1','역삼')
+        self.seen9(150,'1','강남')
+        self.standard_timetable(destination='김포공항')   # 같은 번호라도 종착역이 다르면 다른 열차
+        self.assertNotEqual(self.delay()[0], 'matched_observation_interval')
 
     def test_old_left_censored_rows_are_reclassified(self):
         from src.subway_collect.derive import reclassify_arrivals

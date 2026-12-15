@@ -106,6 +106,8 @@ def main(argv=None):
                        help='내려받은 정적 기준 CSV 적재: segment_times|transfer_times|station_coords|train_congestion|boarding_volume_file')
     modes.add_argument('--load-timetable', metavar='XLSX',
                        help='코레일 공식 전동열차 시각표 XLSX를 고정 시간표로 적재 (--valid-from 필요)')
+    modes.add_argument('--load-standard-timetable', metavar='XLSX',
+                       help='전국도시철도운행정보 표준데이터 XLSX로 1~8호선 밖 노선 시간표 적재 (평일·휴일)')
     modes.add_argument('--rematch-delays', nargs='+', metavar='YYYY-MM-DD|all',
                        help='도착 규칙을 다시 적용하고 지연 재계산 (수집 시간 밖에). all = 모든 날짜')
     parser.add_argument('--valid-from', metavar='YYYY-MM-DD', help='--load-timetable: 시각표 시행일 (제목의 "…부터")')
@@ -145,6 +147,10 @@ def main(argv=None):
         if args.load_reference:
             from .reference import load_reference
             print(json.dumps(load_reference(store, *args.load_reference), ensure_ascii=False, indent=2))
+            return 0
+        if args.load_standard_timetable:
+            from .standard_timetable import load_standard_timetable
+            print(json.dumps(load_standard_timetable(store, args.load_standard_timetable), ensure_ascii=False, indent=1))
             return 0
         if args.rematch_delays:
             from .derive import reclassify_arrivals

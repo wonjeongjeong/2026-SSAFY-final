@@ -8,6 +8,7 @@ import re
 
 from .config import DAYS, KST, LINE_IDS, STATION_ALIASES, source_time
 from .storage import dumps, identity
+from .standard_timetable import WILDCARD, train_key
 
 EXPRESS_TYPES = {'0':'일반', '1':'급행', '7':'특급'}
 
@@ -16,8 +17,10 @@ EXPRESS_TYPES = {'0':'일반', '1':'급행', '7':'특급'}
 # 그래서 '도착' 기록 시각을 그대로 실제 도착 시각으로 쓴다. 직전 기록과 몇 초 떨어졌는지는 정확도와 무관하다.
 # (예전에는 스냅샷으로 오해해 직전 기록과 90초 넘게 떨어진 도착 39%를 버리고, '하한'을 따로 저장했다. 둘 다 폐지.)
 #   - event_observation: 지연 계산에 사용
-#   - first_seen: 그 열차를 처음 봤는데(또는 30분 넘게 안 보였는데) 이미 '도착' 상태 → 언제 도착했는지 모름, 제외
-FIRST_SEEN_GAP_SECONDS = 1800
+#   - first_seen: 이번 수집 시간대에 그 열차를 처음 봤는데 이미 '도착' 상태 → 언제 도착했는지 모름, 제외
+# "이번 수집 시간대에 처음"의 기준이 4시간: 한 시간대는 3시간이고 시간대 사이는 8시간 넘게 벌어진다.
+# (30분으로 두면 공항철도 직통처럼 역 사이가 45분인 열차의 도착이 전부 버려진다.)
+FIRST_SEEN_GAP_SECONDS = 4 * 3600
 # 위치·도착 저장을 한 번에 하나씩. 그래야 id 순서 = 저장 완료 순서가 되어
 # Kafka 전달기와 지연 처리기가 "id > 마지막으로 읽은 id"로 읽어도 빠뜨리는 행이 없다.
 POSITION_WRITE_LOCK = 7_001
@@ -177,7 +180,10 @@ def station_resolver(store, date, rows=None):
             known = names.get(line, {})
             alias = STATION_ALIASES.get(key) or STATION_ALIASES.get(name) or STATION_ALIASES.get(strip_note(name))
             found = None
-            for candidate in (name, alias, strip_note(name), strip_note(alias) if alias else None):
+            # 표준데이터는 '샛강역'처럼 '역'을 붙이거나(신림선) '서울'처럼 떼기도 한다(공항철도).
+            # 그 날 시간표에 실제로 있는 이름만 받아들인다.
+            for candidate in (name, alias, strip_note(name), strip_note(alias) if alias else None,
+                              name + '역', name[:-1] if name.endswith('역') else None):
                 if candidate and candidate in known:
                     found = known[candidate]
                     break
@@ -223,15 +229,21 @@ class DelayMatcher:
         stops = defaultdict(list)       # (line, train, station, direction) -> [(row, scheduled, destination, origin)]
         trains = defaultdict(set)       # line -> 시간표 열차번호
         linked = defaultdict(set)       # (line, train) -> 연계 열차번호
+        wild = defaultdict(list)        # 방향 없는 표준데이터: (line, 숫자 번호, station) -> [(row, scheduled, destination, origin)]
         for row in rows:
             payload = json.loads(row['payload_json'] or '{}')
+            if row['direction'] == WILDCARD:
+                wild[(row['line'], row['train_no'], row['station_name'])].append(
+                    ({'event_id': row['event_id']}, schedule_at(date, row['arrival_time']),
+                     payload.get('arvlStnNm'), payload.get('dptreStnNm')))
+                continue
             trains[row['line']].add(row['train_no'])
             if payload.get('lnkgTrainno'):
                 linked[(row['line'], row['train_no'])].add(str(payload['lnkgTrainno']))
             stops[(row['line'], row['train_no'], row['station_name'], row['direction'])].append(
                 ({'event_id': row['event_id']}, schedule_at(date, row['arrival_time']),
                  payload.get('arvlStnNm'), payload.get('dptreStnNm')))
-        self.resolve, self.stops, self.trains, self.linked = resolve, stops, trains, linked
+        self.resolve, self.stops, self.trains, self.linked, self.wild = resolve, stops, trains, linked, wild
         self.directions = defaultdict(set)
         for line, train, station, direction in stops:
             self.directions[(line, train, station)].add(direction)
@@ -284,6 +296,12 @@ class DelayMatcher:
                 if not candidates and exact_rows and status is None:
                     # 같은 번호가 이 역·방향·시각에 있지만 종착역이 다르다: 다른 회차와 잘못 짝지어질 뻔한 경우
                     status = 'destination_mismatch'
+            if status is None and not candidates and destination:
+                # 방향 칸이 없는 시간표(표준데이터): 같은 번호 + 같은 역 + 같은 종착역일 때만 짝짓는다.
+                candidates = [(r, s, o) for r, s, dest, o in self.wild.get((line, train_key(train), station), [])
+                              if s is not None and abs((observed - s).total_seconds()) <= 3600
+                              and same_station(line, destination, dest)]
+                method = 'terminal_match' if candidates else method
             if status is None:
                 if not candidates:
                     # 방향만 다르고 나머지가 맞는 시간표가 있으면 방향 코드 대응이 틀렸다는 신호다. 지연은 확정하지 않는다.
@@ -346,8 +364,10 @@ def reclassify_arrivals(store, date, config):
     직전 관측은 수집기와 같은 기준(같은 운행일·노선·열차·방향의 fresh 위치 중 바로 앞)으로 찾는다.
     원본 positions는 바꾸지 않는다. 여러 번 실행해도 결과가 같다.
     """
+    # first_seen도 다시 본다: 2026-12-15 옮기기 때는 30분 기준이었다. 위치 원본이 Parquet으로 간 날짜는
+    # 직전 기록을 못 찾아 first_seen 그대로 남는다(예전보다 나빠지지 않음).
     rows = store.db.execute("SELECT event_id, line, train_no, direction, observed_at FROM arrivals "
-                            "WHERE date_kst=? AND quality='left_censored'", (date,)).fetchall()
+                            "WHERE date_kst=? AND quality IN ('left_censored','first_seen')", (date,)).fetchall()
     counts = defaultdict(int)
     for row in rows:
         previous = store.db.execute(

@@ -95,17 +95,18 @@ def snapshot(cache, current=None, store=None):
         try:
             since=(current.replace(hour=0,minute=0,second=0,microsecond=0)-timedelta(days=30)).date().isoformat()
             cursor=store.db.execute(
-                "SELECT d.line,d.station_name,COALESCE(t.direction,s.direction) AS direction,"
+                "SELECT d.line,d.station_name,COALESCE(t.direction,NULLIF(s.direction,'*'),a.direction) AS direction,"
                 "d.dow,to_char(d.scheduled_at,'HH24') AS hour,"
                 "avg(d.delay_seconds) AS delay_seconds,count(*) AS samples "
                 "FROM delays d "
                 "LEFT JOIN timetable t ON t.event_id=d.timetable_event_id "
                 "LEFT JOIN static_timetable s ON s.event_id=d.timetable_event_id "
+            "LEFT JOIN arrivals a ON a.event_id=d.arrival_id "
                 "WHERE d.date_kst>=? AND d.scheduled_at IS NOT NULL "
                 "AND d.match_status='matched_observation_interval' "
                 "AND d.delay_seconds BETWEEN -120 AND 1200 "
-                "AND COALESCE(t.direction,s.direction) IS NOT NULL "
-                "GROUP BY d.line,d.station_name,dow,hour,COALESCE(t.direction,s.direction)", (since,))
+                "AND COALESCE(t.direction,NULLIF(s.direction,'*'),a.direction) IS NOT NULL "
+                "GROUP BY d.line,d.station_name,d.dow,hour,COALESCE(t.direction,NULLIF(s.direction,'*'),a.direction)", (since,))
             columns=[column[0] for column in cursor.description]
             history=[dict(zip(columns,row)) for row in cursor if row[6]>=2]
         except Exception:
@@ -117,9 +118,23 @@ def snapshot(cache, current=None, store=None):
         error=None if entries else 'no_fresh_stream_positions')
 
 
+HISTORY_REFRESH_SECONDS = 300
+
+
 def serve(cache, port, store):
-    history_cache={'expires':0,'values':[]}
-    history_lock=threading.Lock()
+    # 30일 과거 지연 집계는 수십 초 걸릴 수 있다. 요청이 기다리지 않도록 뒤에서 5분마다 새로 계산하고,
+    # 요청에는 직전 결과를 바로 준다. (전에는 5분마다 한 요청이 집계가 끝날 때까지 기다렸다.)
+    history_cache={'values':[]}
+
+    def refresh_history():
+        while True:
+            try:
+                history_cache['values']=snapshot(cache,now(),store).get('historical_delays',[])
+            except Exception:
+                logging.exception('Historical delay refresh failed; keeping previous values')
+            time.sleep(HISTORY_REFRESH_SECONDS)
+    threading.Thread(target=refresh_history, name='history-refresh', daemon=True).start()
+
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self):
             if self.path != '/snapshot':
@@ -127,10 +142,6 @@ def serve(cache, port, store):
                 return
             try:
                 current=now()
-                with history_lock:
-                    if time.monotonic()>=history_cache['expires']:
-                        history_cache['values']=snapshot(cache,current,store).get('historical_delays',[])
-                        history_cache['expires']=time.monotonic()+300
                 value=snapshot(cache,current)
                 value['historical_delays']=history_cache['values']
                 status=200
@@ -143,7 +154,10 @@ def serve(cache, port, store):
             self.send_header('Cache-Control', 'no-store')
             self.send_header('Content-Length', str(len(body)))
             self.end_headers()
-            self.wfile.write(body)
+            try:
+                self.wfile.write(body)
+            except (BrokenPipeError, ConnectionResetError):
+                pass  # 요청한 쪽이 먼저 끊었다. 서버 오류가 아니다.
         def log_message(self, *args):
             pass
     ThreadingHTTPServer(('127.0.0.1', port), Handler).serve_forever()
