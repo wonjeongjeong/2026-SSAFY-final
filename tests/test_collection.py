@@ -93,21 +93,75 @@ class DerivationTests(Fixture):
         self.save(60,'1')
         self.assertEqual(self.store.db.execute('SELECT count(*) FROM arrivals').fetchone()[0],1)
         row = self.store.db.execute('SELECT * FROM arrivals').fetchone()
-        self.assertEqual(row['uncertainty_seconds'],30)
-        self.assertEqual(row['quality'],'bounded_observation')
+        self.assertEqual(row['quality'],'event_observation')
 
     def test_first_seen_arrival_not_used_as_precise_label(self):
         self.save(0,'1')
         match_delays(self.store,'2026-11-10')
         row = self.store.db.execute('SELECT * FROM delays').fetchone()
-        self.assertEqual(row['match_status'],'unbounded_arrival')
+        self.assertEqual(row['match_status'],'first_seen')
         self.assertIsNone(row['delay_seconds'])
+
+    def timetable(self, station='강남', arrival='18:00:00', origin='시청', destination=None):
+        with self.store.db:
+            self.store.insert('timetable',dict(event_id='tt-'+station,fetched_date='2026-11-10',line='2호선',
+                train_no='2001',station_name=station,direction='1',day_type='평일',arrival_time=arrival,
+                payload_json=dumps({'dptreStnNm':origin,'arvlStnNm':destination})))
+
+    def seen(self, seconds, status, station):
+        row = dict(self.row(seconds,status), statnNm=station, statnId='id-'+station)
+        save_positions(self.store,self.config,[row],TUESDAY+timedelta(seconds=seconds+1),'2호선')
+
+    def delay(self):
+        match_delays(self.store,'2026-11-10')
+        return tuple(self.store.db.execute('SELECT d.match_status, d.delay_seconds, a.quality '
+            'FROM delays d JOIN arrivals a ON a.event_id=d.arrival_id ORDER BY a.observed_at DESC').fetchone())
+
+    def test_skipped_intermediate_events_use_arrival_event_time(self):
+        # API가 역삼 출발·강남 진입 이벤트를 빠뜨려 직전 관측이 150초 전 역삼 도착인 경우 (12/14 버려진 도착의 58%)
+        self.seen(0,'1','역삼')
+        self.seen(150,'1','강남')
+        self.timetable(arrival='18:02:00')
+        self.assertEqual(self.delay(), ('matched_observation_interval', 30.0, 'event_observation'))
+
+    def test_train_unseen_for_30_minutes_is_first_seen(self):
+        self.seen(0,'1','역삼')
+        self.seen(1801,'1','강남')
+        self.timetable(arrival='18:30:00')
+        self.assertEqual(self.delay()[0], 'first_seen')
+
+    def test_old_left_censored_rows_are_reclassified(self):
+        from src.subway_collect.derive import reclassify_arrivals
+        self.seen(0,'1','역삼')
+        self.seen(150,'1','강남')
+        self.timetable(arrival='18:02:00')
+        with self.store.db:
+            self.store.db.execute("UPDATE arrivals SET quality='left_censored'")
+        self.assertEqual(reclassify_arrivals(self.store,'2026-11-10',self.config), {'first_seen':1,'event_observation':1})
+        self.assertEqual(self.delay(), ('matched_observation_interval', 30.0, 'event_observation'))
+
+    def test_origin_station_arrival_excluded_but_terminal_kept(self):
+        self.seen(0,'2','충정로')
+        self.seen(60,'1','시청')
+        self.timetable(station='시청', arrival='18:01:00', origin='시청')
+        self.assertEqual(self.delay()[0], 'origin_station')
+        self.seen(120,'2','시청')
+        self.seen(240,'1','을지로입구')
+        self.timetable(station='을지로입구', arrival='18:03:00', origin='시청', destination='을지로입구')
+        self.assertEqual(self.delay()[:2], ('matched_observation_interval', 60.0))
 
     def test_stale_and_out_of_order_do_not_create_false_arrivals(self):
         self.save(60,'0')
         save_positions(self.store,self.config,[self.row(30,'1')],TUESDAY+timedelta(seconds=61),'2호선')
-        save_positions(self.store,self.config,[self.row(90,'1')],TUESDAY+timedelta(seconds=300),'2호선')
         self.assertEqual(self.store.db.execute('SELECT count(*) FROM arrivals').fetchone()[0],0)
+
+    def test_late_received_arrival_still_counts(self):
+        # '도착' 기록을 3분 늦게 받아도 기록 시각은 정확하다. 지도에는 안 보이지만(stale) 지연 계산에는 쓴다.
+        self.save(0,'0')
+        save_positions(self.store,self.config,[self.row(90,'1')],TUESDAY+timedelta(seconds=270),'2호선')
+        row = self.store.db.execute('SELECT a.quality, a.observed_at, p.quality FROM arrivals a '
+                                    'JOIN positions p ON p.event_id=a.position_event_id').fetchone()
+        self.assertEqual(tuple(row), ('event_observation', (TUESDAY+timedelta(seconds=90)).isoformat(), 'ok'))
 
     def test_matched_delay_keeps_sampling_interval_and_negative_values(self):
         self.save(0,'0')
@@ -118,7 +172,6 @@ class DerivationTests(Fixture):
         match_delays(self.store,'2026-11-10')
         row = self.store.db.execute('SELECT * FROM delays').fetchone()
         self.assertEqual(row['delay_seconds'],-10)
-        self.assertEqual(row['lower_delay_seconds'],-40)
         self.assertEqual(row['match_status'],'matched_observation_interval')
 
     def test_ambiguous_schedule_not_guessed(self):
@@ -326,20 +379,6 @@ class NewSourceTests(Fixture):
         calls=len(v['lines'])*seconds/v['position_interval_seconds']+seconds/v['arrival_sample_seconds']
         self.assertLessEqual(calls,v['daily_budgets']['seoul_subway'])
 
-    def test_old_database_adds_columns_without_rewriting_original_rows(self):
-        self.save(0,'0')
-        self.store.close()
-        import sqlite3
-        from contextlib import closing
-        with closing(sqlite3.connect(self.root/'data/subway.sqlite3')) as db, db:
-            for column in ('express_code','train_type'):
-                db.execute(f'ALTER TABLE positions DROP COLUMN {column}')
-            for column in ('train_type','eta_seconds'):
-                db.execute(f'ALTER TABLE arrival_samples DROP COLUMN {column}')
-        self.store=Store(self.root)
-        row=self.store.db.execute('SELECT train_no,express_code,train_type FROM positions').fetchone()
-        self.assertEqual(tuple(row),('2001',None,None))
-
     def test_arrival_and_open_api_errors_are_not_empty_success(self):
         with self.assertRaises(SourceError):
             arrival_response({'errorMessage':{'code':'ERROR-337'}})
@@ -404,13 +443,6 @@ class NewSourceTests(Fixture):
         runner.timetable_step()
         got = dict(self.store.db.execute('SELECT train_no,direction FROM timetable').fetchall())
         self.assertEqual(got, {'2001':'1','2002':'0'})  # 외선=1, 내선=0 (위치 API updnLine과 같은 코드)
-
-    def test_old_reversed_timetable_directions_are_repaired(self):
-        with self.store.db:
-            self.store.insert('timetable',dict(event_id='old',fetched_date='2026-11-10',line='2호선',train_no='2001',
-                station_name='강남',direction='0',arrival_time='18:00:40',payload_json=dumps({'upbdnbSe':'외선'})))
-        self.store.close(); self.store = Store(self.root)
-        self.assertEqual(self.store.db.execute('SELECT direction FROM timetable').fetchone()[0],'1')
 
     def test_direction_only_mismatch_is_reported_not_guessed(self):
         self.save(0,'0'); self.save(30,'1')  # 위치 방향 '1'

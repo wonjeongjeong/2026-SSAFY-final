@@ -11,14 +11,15 @@ import threading
 import time
 
 SCRIPT = r'''
-import gzip,json,sqlite3,subprocess
+import gzip,json,subprocess,sys
 from pathlib import Path
 from datetime import datetime,timedelta,timezone
 r=Path('/home/ubuntu/2026-SSAFY-final')
+sys.path.insert(0,str(r/'src'))
+from subway_collect.db import connect
 s=json.loads((r/'data/status.json').read_text())
-c=sqlite3.connect((r/'data/subway.sqlite3').as_uri()+'?mode=ro',uri=True,timeout=5)
-c.set_progress_handler(lambda: 1 if __import__('time').monotonic()>deadline else 0,10000)
-deadline=__import__('time').monotonic()+8
+c=connect()
+c.execute("SET statement_timeout='8s'")
 latest={}
 for target,stamp,raw in c.execute("SELECT target,started_at,raw_path FROM requests WHERE id>(SELECT coalesce(max(id),0)-500 FROM requests WHERE dataset='positions') AND dataset='positions' AND outcome='success' ORDER BY id DESC"):
  line=target.rsplit(':',1)[0]
@@ -53,7 +54,7 @@ def snapshot():
         try:
             result=subprocess.run([ssh,'-T','-o','BatchMode=yes','-o','ConnectTimeout=5',
                 '-o','ServerAliveInterval=5','-o','ServerAliveCountMax=1',
-                'subway-collector','python3 -'],input=SCRIPT,text=True,
+                'subway-collector','/home/ubuntu/2026-SSAFY-final/.venv-kafka/bin/python -'],input=SCRIPT,text=True,
                 encoding='utf-8',capture_output=True,timeout=20)
             if result.returncode:
                 raise ValueError('SSH failed')

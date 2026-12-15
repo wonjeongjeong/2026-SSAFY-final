@@ -58,7 +58,8 @@ def health(config, store):
         counts[table] = store.db.execute(f'SELECT count(*) FROM {table} WHERE {col}=?', (date,)).fetchone()[0]
     boarding = [dict(row) for row in store.db.execute('SELECT use_month,count(*) AS rows FROM boarding_volume GROUP BY use_month ORDER BY use_month')]
     reference = [dict(row) for row in store.db.execute('SELECT dataset,file_name,row_count,loaded_at FROM reference_files ORDER BY dataset,loaded_at')]
-    quota = store.db.execute("""SELECT sum(outcome='success') AS ok, sum(error_code IN ('ERROR-337','http_429')) AS limited
+    quota = store.db.execute("""SELECT count(*) FILTER (WHERE outcome='success') AS ok,
+        count(*) FILTER (WHERE error_code IN ('ERROR-337','http_429')) AS limited
         FROM requests WHERE date_kst=? AND provider='seoul_subway'""", (date,)).fetchone()
     requests = [dict(row) for row in store.db.execute('SELECT provider,outcome,count(*) AS count FROM requests WHERE date_kst=? GROUP BY provider,outcome', (date,))]
     matches = [dict(row) for row in store.db.execute('SELECT line,match_status,count(*) AS count FROM delays WHERE date_kst=? GROUP BY line,match_status ORDER BY line', (date,))]
@@ -105,6 +106,8 @@ def main(argv=None):
                        help='내려받은 정적 기준 CSV 적재: segment_times|transfer_times|station_coords|train_congestion|boarding_volume_file')
     modes.add_argument('--load-timetable', metavar='XLSX',
                        help='코레일 공식 전동열차 시각표 XLSX를 고정 시간표로 적재 (--valid-from 필요)')
+    modes.add_argument('--rematch-delays', nargs='+', metavar='YYYY-MM-DD|all',
+                       help='도착 규칙을 다시 적용하고 지연 재계산 (수집 시간 밖에). all = 모든 날짜')
     parser.add_argument('--valid-from', metavar='YYYY-MM-DD', help='--load-timetable: 시각표 시행일 (제목의 "…부터")')
     parser.add_argument('--line', help='--load-timetable: 시트 이름에 노선이 없을 때 쓸 수집 노선 이름 (예: 수인분당선)')
     parser.add_argument('--day-type', choices=('평일', '휴일'), help='--load-timetable: 시트 이름에 평일/휴일이 없을 때')
@@ -142,6 +145,15 @@ def main(argv=None):
         if args.load_reference:
             from .reference import load_reference
             print(json.dumps(load_reference(store, *args.load_reference), ensure_ascii=False, indent=2))
+            return 0
+        if args.rematch_delays:
+            from .derive import reclassify_arrivals
+            days = args.rematch_delays
+            if days == ['all']:
+                days = [r[0] for r in store.db.execute('SELECT DISTINCT date_kst FROM arrivals ORDER BY 1')]
+            for day in days:
+                datetime.strptime(day, '%Y-%m-%d')
+                print(day, json.dumps(reclassify_arrivals(store, day, config), ensure_ascii=False), flush=True)
             return 0
         if args.load_timetable:
             from .korail import load_korail_timetable

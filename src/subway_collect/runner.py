@@ -43,7 +43,7 @@ class Runner:
                 last_key = 'last_position:' + line
                 last = self.store.get(last_key)
                 previous = source_time(last) if last else None
-                if start == 1 and (not previous or (current-previous).total_seconds() > self.config.values['max_observation_gap_seconds']):
+                if start == 1 and (not previous or (current-previous).total_seconds() > 4*self.config.values['position_interval_seconds']):
                     if not previous:
                         from .config import minutes
                         candidates = [current.replace(hour=0, minute=0, second=0, microsecond=0) + timedelta(minutes=minutes(a))

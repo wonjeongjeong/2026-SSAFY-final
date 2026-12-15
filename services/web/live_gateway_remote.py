@@ -2,7 +2,6 @@
 import gzip
 import json
 from pathlib import Path
-import sqlite3
 import sys
 from datetime import datetime, timedelta, timezone
 
@@ -18,9 +17,7 @@ from subway_collect.providers import arrival_url,arrival_response,position_url,p
 class ExistingStore(Store):
     def __init__(self):
         # The collector owns schema/migrations. Do not run them on web requests.
-        self.root=root
-        self.data=root/'data'
-        self.db=sqlite3.connect(self.data/'subway.sqlite3',timeout=5)
+        super().__init__(root, initialize=False)
 
 
 def recent_collector_arrivals(store, current):
@@ -70,7 +67,7 @@ def collect_snapshot(store, config, client, clock):
     since=(now.date()-timedelta(days=30)).isoformat()
     history_cursor=store.db.execute(
         "SELECT d.line,d.station_name,COALESCE(t.direction,s.direction) AS direction,"
-        "d.dow,substr(d.scheduled_at,12,2) AS hour,"
+        "d.dow,to_char(d.scheduled_at,'HH24') AS hour,"
         "avg(d.delay_seconds) AS delay_seconds,count(*) AS samples "
         "FROM delays d "
         "LEFT JOIN timetable t ON t.event_id=d.timetable_event_id "

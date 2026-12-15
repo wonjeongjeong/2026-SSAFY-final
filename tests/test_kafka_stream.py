@@ -55,7 +55,7 @@ class RelayTests(unittest.TestCase):
 
     def test_envelope_preserves_identity_source_time_and_partition_key(self):
         insert_position(self.store, 1)
-        row = self.store.db.execute('SELECT rowid AS relay_rowid,* FROM positions').fetchone()
+        row = self.store.db.execute('SELECT id AS relay_rowid,* FROM positions').fetchone()
         key, value = position_event(row)
         event = json.loads(value)
         self.assertEqual(json.loads(key), ['2026-11-26', '2호선', '0', '2001'])

@@ -11,16 +11,18 @@ import io
 
 ROOT=Path(__file__).resolve().parents[1]
 REMOTE=r'''
-import base64,gzip,json,sqlite3
+import base64,gzip,json,sys
 from pathlib import Path
 r=Path('/home/ubuntu/2026-SSAFY-final')
+sys.path.insert(0,str(r/'src'))
+from subway_collect.db import connect
 s=json.loads((r/'data/status.json').read_text())
-c=sqlite3.connect((r/'data/subway.sqlite3').as_uri()+'?mode=ro',uri=True,timeout=10)
+c=connect()
 date=s['date']
 columns=['line','number','station','direction','arrival','departure','day_type','branch','origin','destination','express','valid_from','valid_until','temporary']
 rows=c.execute("""select line,train_no,station_name,direction,arrival_time,departure_time,day_type,
-json_extract(payload_json,'$.brlnNm'),json_extract(payload_json,'$.dptreStnNm'),json_extract(payload_json,'$.arvlStnNm'),
-json_extract(payload_json,'$.etrnYn'),json_extract(payload_json,'$.vldBgngDt'),json_extract(payload_json,'$.vldEndDt'),json_extract(payload_json,'$.tmprTmtblYn')
+payload_json->>'brlnNm',payload_json->>'dptreStnNm',payload_json->>'arvlStnNm',
+payload_json->>'etrnYn',payload_json->>'vldBgngDt',payload_json->>'vldEndDt',payload_json->>'tmprTmtblYn'
 from timetable where fetched_date=?""",(date,)).fetchall()
 doc={'service_date':date,'source':'https://www.data.go.kr/data/15143847/openapi.do','columns':columns,'rows':rows}
 print(base64.b64encode(gzip.compress(json.dumps(doc,ensure_ascii=False,separators=(',',':')).encode())).decode())
@@ -37,7 +39,7 @@ def main():
             exec(compile(REMOTE,'<local-timetable-export>','exec'),{})
         encoded=output.getvalue()
     else:
-        p=subprocess.run([ssh,'-T','-o','BatchMode=yes','-o','ConnectTimeout=8','subway-collector','python3 -'],input=REMOTE,text=True,encoding='utf-8',capture_output=True,timeout=90)
+        p=subprocess.run([ssh,'-T','-o','BatchMode=yes','-o','ConnectTimeout=8','subway-collector','/home/ubuntu/2026-SSAFY-final/.venv-kafka/bin/python -'],input=REMOTE,text=True,encoding='utf-8',capture_output=True,timeout=90)
         if p.returncode:
             raise SystemExit('Could not read the EC2 timetable; check the SSH connection.')
         encoded=p.stdout

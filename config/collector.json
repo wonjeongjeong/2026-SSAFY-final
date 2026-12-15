@@ -11,7 +11,6 @@
   "daily_budgets": {"seoul_subway": 35000, "seoul_open": 200, "data_go_kr": 9000},
   "request_timeout_seconds": 15,
   "max_attempts": 3,
-  "max_observation_gap_seconds": 90,
   "seoul_subway_base": "http://swopenAPI.seoul.go.kr/api/subway",
   "timetable": true,
   "alerts": false,

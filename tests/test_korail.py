@@ -113,7 +113,7 @@ class KorailTimetableTests(Fixture):
     def stops(self, train):
         return [tuple(r) for r in self.store.db.execute(
             "SELECT station_name, arrival_time, departure_time FROM static_timetable WHERE train_no=? "
-            "ORDER BY json_extract(payload_json,'$.order')", (train,))]
+            "ORDER BY (payload_json->>'order')::int", (train,))]
 
     def test_arrival_departure_rows_and_station_names(self):
         result = self.load({'경의중앙선 하행': DOWN}, day_type='평일')

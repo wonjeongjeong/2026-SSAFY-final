@@ -1,7 +1,7 @@
-"""Consistent SQLite backup plus archived raw data/config; may contain private keys."""
+"""PostgreSQL 덤프(pg_dump) + 원문 raw·설정 백업. API 키가 들어 있을 수 있다."""
 from datetime import datetime
 from pathlib import Path
-import sqlite3
+import subprocess
 import tempfile
 import zipfile
 
@@ -13,16 +13,13 @@ def main():
     out.mkdir(exist_ok=True)
     target = out / f'subway-private-{datetime.now():%Y%m%d-%H%M%S}.zip'
     with tempfile.TemporaryDirectory() as temp:
-        snapshot = Path(temp) / 'subway.sqlite3'
-        source = ROOT / 'data' / 'subway.sqlite3'
-        if source.exists():
-            with sqlite3.connect(f'{source.as_uri()}?mode=ro', uri=True) as src, sqlite3.connect(snapshot) as dst:
-                src.backup(dst)
-                if dst.execute('PRAGMA integrity_check').fetchone()[0] != 'ok':
-                    raise RuntimeError('SQLite integrity check failed')
+        snapshot = Path(temp) / 'subway.pgdump'
+        # 서버의 PostgreSQL 컨테이너에서 일관된 덤프를 받는다. 복원: pg_restore -d subway subway.pgdump
+        with snapshot.open('wb') as f:
+            subprocess.run(['sudo', 'docker', 'exec', 'subway-postgres', 'pg_dump', '-U', 'subway', '-Fc', 'subway'],
+                           stdout=f, check=True)
         with zipfile.ZipFile(target, 'w', zipfile.ZIP_DEFLATED) as archive:
-            if snapshot.exists():
-                archive.write(snapshot, 'data/subway.sqlite3')
+            archive.write(snapshot, 'data/subway.pgdump')
             for name in ('.env', 'config/collector.json'):
                 path = ROOT / name
                 if path.exists():

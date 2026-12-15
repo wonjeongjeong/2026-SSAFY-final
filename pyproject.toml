@@ -3,10 +3,11 @@ name = "seoul-subway-departure"
 version = "0.1.0"
 description = "Seoul subway commute observations for reliable departure recommendations"
 requires-python = ">=3.10"
-dependencies = []
+dependencies = ["psycopg[binary]>=3.2"]
 
 [project.optional-dependencies]
 kafka = ["confluent-kafka==2.12.2", "redis==5.2.1"]
+archive = ["pyarrow>=15"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

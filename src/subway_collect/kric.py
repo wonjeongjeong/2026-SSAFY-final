@@ -85,6 +85,6 @@ def _step(config, store, clock=now):
                                 day_code=day, train_no=str(row['trnNo']), arrival_time=row.get('arvTm'),
                                 departure_time=row.get('dptTm'), express_code=row.get('exptCd'),
                                 endpoint=endpoint, payload_json=dumps(row)))
-                        store.db.execute('INSERT OR REPLACE INTO checkpoints VALUES (?,?)', (task, dumps(True)))
+                        store.db.execute('INSERT INTO checkpoints VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value', (task, dumps(True)))
                     return True
     return False

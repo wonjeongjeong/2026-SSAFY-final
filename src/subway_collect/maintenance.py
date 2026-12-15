@@ -24,9 +24,9 @@ class IncrementalDelays:
     def step(self, tick, limit=250):
         if self.matcher is None or tick - self.last_refresh >= 30:
             signature = list(self.store.db.execute(
-                'SELECT count(*),coalesce(max(rowid),0) FROM timetable WHERE fetched_date=?', (self.date,)).fetchone())
+                'SELECT count(*),coalesce(max(event_id),\'\') FROM timetable WHERE fetched_date=?', (self.date,)).fetchone())
             signature += list(self.store.db.execute(
-                'SELECT count(*),coalesce(max(rowid),0),max(loaded_at) FROM static_timetable').fetchone())
+                'SELECT count(*),coalesce(max(event_id),\'\'),max(loaded_at) FROM static_timetable').fetchone())
             signature.append(static_day_type(self.store, self.date, self.config))
             if signature != self.state['signature'] or self.matcher is None:
                 self.matcher = DelayMatcher(self.store, self.date, self.config)

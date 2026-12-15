@@ -9,11 +9,11 @@ from __future__ import annotations
 
 from datetime import datetime
 from pathlib import Path
-import sqlite3
 import sys
 
 ROOT = Path(__file__).resolve().parents[1]
-DB = ROOT / 'data' / 'subway.sqlite3'
+sys.path.insert(0, str(ROOT / 'src'))
+from subway_collect.db import connect  # noqa: E402
 LIMIT_CODES = ('ERROR-337', 'http_429', '22')
 
 
@@ -22,10 +22,7 @@ def t(value):
 
 
 def main():
-    if not DB.exists():
-        print('data/subway.sqlite3가 없습니다. 프로젝트 폴더에서 실행했는지 확인하세요.')
-        return 1
-    db = sqlite3.connect(f'{DB.as_uri()}?mode=ro', uri=True)
+    db = connect(ROOT)
     date = sys.argv[1] if len(sys.argv) > 1 else (db.execute('SELECT max(date_kst) FROM positions').fetchone()[0])
     if not date:
         print('위치 데이터가 아직 없습니다.')
@@ -40,7 +37,7 @@ def main():
         print(f'  {provider:13} {outcome:8} {code:14} {n:>6}건')
     limited = db.execute(f'SELECT count(*), min(started_at) FROM requests WHERE date_kst=? AND error_code IN ({",".join("?" * len(LIMIT_CODES))})',
                          (date, *LIMIT_CODES)).fetchone()
-    budget = db.execute("SELECT count(*) FROM gaps WHERE end_at LIKE ? AND reason='local_daily_budget_exhausted'", (date + '%',)).fetchone()[0]
+    budget = db.execute("SELECT count(*) FROM gaps WHERE end_at::date = ? AND reason='local_daily_budget_exhausted'", (date,)).fetchone()[0]
     ok = db.execute("SELECT count(*) FROM requests WHERE date_kst=? AND provider='seoul_subway' AND outcome='success'", (date,)).fetchone()[0]
     if limited[0]:
         print(f'  → 호출 제한 오류 {limited[0]}건, 처음 {limited[1][11:19]}. 이 시각 이후 위치 수집이 막혔을 수 있음')
@@ -75,15 +72,16 @@ def main():
 
     # 3. 데이터 품질
     print('\n[3] 위치 데이터 품질')
-    total, fresh = db.execute("SELECT count(*), sum(quality='fresh') FROM positions WHERE date_kst=?", (date,)).fetchone()
-    print(f'  위치 {total}건 중 신선한 관측(원천 시각 90초 이내) {fresh or 0}건 ({100 * (fresh or 0) / total:.0f}%)' if total else '  위치 0건')
+    total, fresh = db.execute("SELECT count(*), count(*) FILTER (WHERE quality IN ('ok','fresh')) FROM positions WHERE date_kst=?", (date,)).fetchone()
+    print(f'  위치 {total}건 중 기록 시각이 있는 관측 {fresh or 0}건 ({100 * (fresh or 0) / total:.0f}%)' if total else '  위치 0건')
     for line, n, trains in db.execute('SELECT line, count(*), count(DISTINCT train_no) FROM positions WHERE date_kst=? GROUP BY line ORDER BY line', (date,)):
         print(f'  {line}: 위치 {n}건, 열차 {trains}대')
 
     # 4. 도착과 지연
     print('\n[4] 역 도착과 지연 계산')
-    a_total, a_bounded = db.execute("SELECT count(*), sum(quality='bounded_observation') FROM arrivals WHERE date_kst=?", (date,)).fetchone()
-    print(f'  도착 이벤트 {a_total}건, 그중 도착 시각 구간이 확정된 것 {a_bounded or 0}건')
+    print('  도착 이벤트 품질 (event = 지연 계산에 사용, bounded = 12/15 이전 규칙으로 저장된 사용분, first_seen = 처음 본 순간 도착이라 제외, left_censored = 12/15 이전 규칙):')
+    for q, n in db.execute("SELECT quality, count(*) FROM arrivals WHERE date_kst=? GROUP BY 1 ORDER BY 2 DESC", (date,)):
+        print(f'    {q:22} {n:>7}건')
     print('  노선별 시간표 매칭 (matched = 지연 계산됨):')
     stats = {}
     for line, status, n in db.execute('SELECT line, match_status, count(*) FROM delays WHERE date_kst=? GROUP BY 1,2', (date,)):
@@ -91,11 +89,11 @@ def main():
     if not stats:
         print('    delays가 비어 있습니다. 먼저 python collector.py --export 날짜 를 실행하세요.')
     for line, s in sorted(stats.items()):
-        bounded = sum(n for k, n in s.items() if k != 'unbounded_arrival')
+        bounded = sum(n for k, n in s.items() if k not in ('unbounded_arrival', 'first_seen', 'origin_station'))
         matched = s.get('matched_observation_interval', 0)
         detail = ', '.join(f'{k} {n}' for k, n in sorted(s.items()))
         print(f'    {line}: 매칭률 {100 * matched / bounded:.0f}% ({matched}/{bounded})  [{detail}]' if bounded else f'    {line}: [{detail}]')
-    if any(r[1] == 'match_method' for r in db.execute('PRAGMA table_info(delays)')):
+    if True:
         print('  짝지은 방법 (exact = 같은 번호, korail_k_number = 코레일 K 표기, line2_first_digit = 2호선 앞자리, linked_trainno = 회차 후 연계 번호):')
         for line, method, n in db.execute("SELECT line, match_method, count(*) FROM delays WHERE date_kst=? "
                                           "AND match_status='matched_observation_interval' GROUP BY 1,2 ORDER BY 1,2", (date,)):

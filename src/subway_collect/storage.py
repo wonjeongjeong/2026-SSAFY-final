@@ -5,10 +5,10 @@ import gzip
 import hashlib
 import json
 from pathlib import Path
-import sqlite3
 import uuid
 
 from .config import DAYS, KST
+from .db import connect
 
 
 def dumps(value):
@@ -21,37 +21,15 @@ def identity(value):
 
 class Store:
     def __init__(self, root, *, initialize=True, check_same_thread=True):
+        # 데이터는 PostgreSQL(DATABASE_URL)에 있다. data/ 폴더는 원문 JSON(raw)과 내보내기 파일용으로만 쓴다.
         self.root = Path(root)
         self.data = self.root / 'data'
         self.data.mkdir(exist_ok=True, parents=True)
-        self.db = sqlite3.connect(self.data / 'subway.sqlite3', timeout=30,
-                                  check_same_thread=check_same_thread)
-        self.db.row_factory = sqlite3.Row
+        self.db = connect(self.root)
         if not initialize:
             return
-        schema = Path(__file__).resolve().parents[2] / 'sql' / 'schema.sql'
+        schema = Path(__file__).resolve().parents[2] / 'sql' / 'postgres' / 'schema.sql'
         self.db.executescript(schema.read_text(encoding='utf-8'))
-        self.add_missing_columns()
-        self.fix_timetable_directions()
-
-    def add_missing_columns(self):
-        """기존 DB에 새 컬럼을 더한다(멱등). CREATE TABLE IF NOT EXISTS는 이미 있는 표를 바꾸지 않는다."""
-        additions = {'delays': {'match_method':'TEXT'},
-                     'positions': {'express_code':'TEXT', 'train_type':'TEXT'},
-                     'arrival_samples': {'train_type':'TEXT', 'eta_seconds':'INTEGER'}}
-        with self.db:
-            for table, definitions in additions.items():
-                columns = {r[1] for r in self.db.execute(f'PRAGMA table_info({table})')}
-                for column, sql_type in definitions.items():
-                    if column not in columns:
-                        self.db.execute(f'ALTER TABLE {table} ADD COLUMN {column} {sql_type}')
-
-    def fix_timetable_directions(self):
-        """2026-11-11 이전 버전은 2호선 내선/외선 코드를 위치 API와 반대로 저장했다. 원문 기준으로 바로잡는다(멱등)."""
-        with self.db:
-            for code, names in (('0', ('상행', '내선')), ('1', ('하행', '외선'))):
-                self.db.execute("UPDATE timetable SET direction=? WHERE json_extract(payload_json,'$.upbdnbSe') IN (?,?) "
-                                "AND direction IS NOT ?", (code, *names, code))
 
     def close(self):
         self.db.close()
@@ -67,20 +45,20 @@ class Store:
     def insert(self, table, values):
         columns = ','.join(values)
         marks = ','.join('?' for _ in values)
-        return self.db.execute(f'INSERT OR IGNORE INTO {table} ({columns}) VALUES ({marks})', tuple(values.values())).rowcount
+        return self.db.execute(f'INSERT INTO {table} ({columns}) VALUES ({marks}) ON CONFLICT DO NOTHING',
+                               tuple(values.values())).rowcount
 
     def begin_request(self, provider, dataset, target, current, budget):
         date = current.astimezone(KST).date().isoformat()
         with self.db:
-            # Serialize the count-and-reserve operation across collector lanes
-            # and the web gateway, so parallel requests cannot exceed the cap.
-            self.db.execute('BEGIN IMMEDIATE')
+            # 수집기 여러 작업자와 웹이 동시에 세고 예약해도 한도를 넘지 않게, 공급자별로 줄을 세운다.
+            self.db.execute('SELECT pg_advisory_xact_lock(hashtext(?))', (provider,))
             count = self.db.execute('SELECT count(*) FROM requests WHERE date_kst=? AND provider=?', (date, provider)).fetchone()[0]
             if count >= budget:
                 return None
-            cur = self.db.execute('INSERT INTO requests(started_at,date_kst,dow,provider,dataset,target) VALUES (?,?,?,?,?,?)',
-                                  (current.isoformat(), date, DAYS[current.weekday()], provider, dataset, target))
-            return cur.lastrowid
+            return self.db.execute('INSERT INTO requests(started_at,date_kst,dow,provider,dataset,target) '
+                                   'VALUES (?,?,?,?,?,?) RETURNING id',
+                                   (current.isoformat(), date, DAYS[current.weekday()], provider, dataset, target)).fetchone()[0]
 
     def finish(self, request_id, outcome, status=None, rows=None, raw=None, error=None):
         with self.db:

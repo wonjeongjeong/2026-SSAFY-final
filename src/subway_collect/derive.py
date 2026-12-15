@@ -11,6 +11,24 @@ from .storage import dumps, identity
 
 EXPRESS_TYPES = {'0':'일반', '1':'급행', '7':'특급'}
 
+# 도착 판정 (2026-12-15 개정)
+# 위치 API는 정기 스냅샷이 아니라 역 이벤트(진입·도착·출발) 기록이고, recptnDt는 그 이벤트 시각이다.
+# 그래서 '도착' 기록 시각을 그대로 실제 도착 시각으로 쓴다. 직전 기록과 몇 초 떨어졌는지는 정확도와 무관하다.
+# (예전에는 스냅샷으로 오해해 직전 기록과 90초 넘게 떨어진 도착 39%를 버리고, '하한'을 따로 저장했다. 둘 다 폐지.)
+#   - event_observation: 지연 계산에 사용
+#   - first_seen: 그 열차를 처음 봤는데(또는 30분 넘게 안 보였는데) 이미 '도착' 상태 → 언제 도착했는지 모름, 제외
+FIRST_SEEN_GAP_SECONDS = 1800
+# 위치·도착 저장을 한 번에 하나씩. 그래야 id 순서 = 저장 완료 순서가 되어
+# Kafka 전달기와 지연 처리기가 "id > 마지막으로 읽은 id"로 읽어도 빠뜨리는 행이 없다.
+POSITION_WRITE_LOCK = 7_001
+# bounded_observation은 12/15 이전 규칙으로 저장된 행. 도착 시각은 똑같이 정확하므로 함께 쓴다.
+USABLE_ARRIVALS = {'event_observation', 'bounded_observation'}
+
+
+def arrival_quality(gap):
+    """같은 열차의 직전 기록과의 간격(초). 없으면 None."""
+    return 'first_seen' if gap is None or gap > FIRST_SEEN_GAP_SECONDS else 'event_observation'
+
 
 def optional_int(value):
     if value is None or isinstance(value,bool):
@@ -24,10 +42,12 @@ def optional_int(value):
 def save_positions(store, config, rows, current, line):
     inserted = 0
     with store.db:
+        store.db.execute('SELECT pg_advisory_xact_lock(?)', (POSITION_WRITE_LOCK,))
         for row in rows:
             observed = source_time(row.get('recptnDt'))
             age = (current - observed).total_seconds() if observed else None
-            quality = 'fresh' if age is not None and -5 <= age <= config.values['max_observation_gap_seconds'] else 'stale_or_missing_time'
+            # 기록 시각(recptnDt)이 있는지만 본다. 받은 시점이 늦었는지는 따지지 않는다.
+            quality = 'ok' if age is not None and age >= -5 else 'missing_time'
             train = str(row['trainNo'])
             direction = str(row.get('updnLine', ''))
             event_id = identity([current.date().isoformat(), line, row])
@@ -40,7 +60,7 @@ def save_positions(store, config, rows, current, line):
                           train_type=EXPRESS_TYPES.get(str(row.get('directAt'))))
             added = store.insert('positions', values)
             inserted += added
-            if not added or quality != 'fresh':
+            if not added or quality != 'ok':
                 continue
             state_key = 'trajectory:' + identity([f'{current:%Y-%m-%d}', line, train, direction])
             previous = store.get(state_key)
@@ -52,13 +72,11 @@ def save_positions(store, config, rows, current, line):
                 previous and previous['station_id'] == values['station_id'] and previous['train_status'] in {'1', '2'})
             if is_new_arrival:
                 gap = (observed - prev_time).total_seconds() if prev_time else None
-                bounded = gap is not None and 0 < gap <= config.values['max_observation_gap_seconds']
+                quality = arrival_quality(gap)
                 arrival = dict(event_id=identity(['arrival', event_id]), date_kst=values['date_kst'],
                                dow=values['dow'], line=line, train_no=train, station_id=values['station_id'],
                                station_name=values['station_name'], direction=direction, observed_at=observed.isoformat(),
-                               lower_bound_at=prev_time.isoformat() if bounded else None,
-                               uncertainty_seconds=gap if bounded else None,
-                               quality='bounded_observation' if bounded else 'left_censored', position_event_id=event_id)
+                               quality=quality, destination=row.get('statnTnm'), position_event_id=event_id)
                 store.insert('arrivals', arrival)
             # Use same transaction as rows, so a crash cannot advance the trajectory alone.
             store.db.execute('INSERT INTO checkpoints VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value',
@@ -202,7 +220,7 @@ class DelayMatcher:
     def __init__(self, store, date, config=None):
         rows = timetable_rows(store, date, config)
         resolve = station_resolver(store, date, rows)
-        stops = defaultdict(list)       # (line, train, station, direction) -> [(row, scheduled, destination)]
+        stops = defaultdict(list)       # (line, train, station, direction) -> [(row, scheduled, destination, origin)]
         trains = defaultdict(set)       # line -> 시간표 열차번호
         linked = defaultdict(set)       # (line, train) -> 연계 열차번호
         for row in rows:
@@ -211,7 +229,8 @@ class DelayMatcher:
             if payload.get('lnkgTrainno'):
                 linked[(row['line'], row['train_no'])].add(str(payload['lnkgTrainno']))
             stops[(row['line'], row['train_no'], row['station_name'], row['direction'])].append(
-                ({'event_id': row['event_id']}, schedule_at(date, row['arrival_time']), payload.get('arvlStnNm')))
+                ({'event_id': row['event_id']}, schedule_at(date, row['arrival_time']),
+                 payload.get('arvlStnNm'), payload.get('dptreStnNm')))
         self.resolve, self.stops, self.trains, self.linked = resolve, stops, trains, linked
         self.directions = defaultdict(set)
         for line, train, station, direction in stops:
@@ -223,26 +242,28 @@ class DelayMatcher:
         line, train, direction = arrival['line'], arrival['train_no'], arrival['direction']
         station = resolve(line, arrival['station_name'])
         observed = source_time(arrival['observed_at'])
-        terminal = json.loads(arrival['position_payload'] or '{}').get('statnTnm')
+        terminal = arrival.get('destination') or json.loads(arrival.get('position_payload') or '{}').get('statnTnm')
         destination = terminal or None
 
         def near(number, need_destination, limit=3600):
             found = []
-            for row, scheduled, dest in stops.get((line, number, station, direction), []):
+            for row, scheduled, dest, origin in stops.get((line, number, station, direction), []):
                 if scheduled is None or abs((observed - scheduled).total_seconds()) > limit:
                     continue
                 if destination and dest and not same_station(line, destination, dest):
                     continue
                 if need_destination and not (destination and dest):
                     continue
-                found.append((row, scheduled))
+                found.append((row, scheduled, origin))
             return found
 
         status, method, candidates = None, None, []
-        if arrival['quality'] != 'bounded_observation':
-            status = 'unbounded_arrival'
+        if arrival['quality'] == 'first_seen':
+            status = 'first_seen'
+        elif arrival['quality'] not in USABLE_ARRIVALS:
+            status = 'unbounded_arrival'   # 2026-12-15 이전 규칙의 left_censored (재분류 전)
         else:
-            exact_rows = [(r, s) for r, s, _ in stops.get((line, train, station, direction), [])
+            exact_rows = [(r, s) for r, s, _, _ in stops.get((line, train, station, direction), [])
                           if s is not None and abs((observed - s).total_seconds()) <= 3600]
             candidates, method = near(train, False), 'exact'
             if not candidates:
@@ -270,14 +291,16 @@ class DelayMatcher:
                     status = 'direction_mismatch' if other else 'unmatched_timetable'
                 elif len(candidates) != 1:
                     status = 'ambiguous_timetable'
+                elif candidates[0][2] and same_station(line, station, candidates[0][2]):
+                    # 이 열차의 운행 시작역. 출발 전 정차라 승객이 겪는 지연이 아니다. (종착역 도착은 사용한다)
+                    status = 'origin_station'
                 else:
                     status = 'matched_observation_interval'
-        matched, scheduled = candidates[0] if status == 'matched_observation_interval' else (None, None)
+        matched, scheduled = candidates[0][:2] if status == 'matched_observation_interval' else (None, None)
         values = dict(arrival_id=arrival['event_id'], date_kst=date, dow=arrival['dow'],
                       line=arrival['line'], train_no=arrival['train_no'], station_name=station,
                       observed_at=arrival['observed_at'], scheduled_at=scheduled.isoformat() if scheduled else None,
                       delay_seconds=(observed-scheduled).total_seconds() if scheduled else None,
-                      lower_delay_seconds=(source_time(arrival['lower_bound_at'])-scheduled).total_seconds() if scheduled else None,
                       match_status=status, timetable_event_id=matched['event_id'] if matched else None,
                       match_method=method if matched else None)
         return values
@@ -297,21 +320,44 @@ class DelayMatcher:
 
 
 def arrival_batch(store, date, after=0, limit=250, through=None):
-    sql = ('SELECT a.rowid AS sequence, a.*, p.payload_json AS position_payload FROM arrivals a '
+    sql = ('SELECT a.id AS sequence, a.*, p.payload_json AS position_payload FROM arrivals a '
            'LEFT JOIN positions p ON p.event_id=a.position_event_id '
-           'WHERE a.date_kst=? AND a.rowid>?')
+           'WHERE a.date_kst=? AND a.id>?')
     params = [date, after]
     if through is not None:
-        sql += ' AND a.rowid<=?'
+        sql += ' AND a.id<=?'
         params.append(through)
-    return store.db.execute(sql+' ORDER BY a.rowid LIMIT ?', (*params, limit)).fetchall()
+    return store.db.execute(sql+' ORDER BY a.id LIMIT ?', (*params, limit)).fetchall()
 
 
 def match_delays(store, date, config=None):
     """Explicit full rebuild, with bounded reads and short write transactions."""
     matcher = DelayMatcher(store, date, config)
-    through = store.db.execute('SELECT coalesce(max(rowid),0) FROM arrivals WHERE date_kst=?', (date,)).fetchone()[0]
+    through = store.db.execute('SELECT coalesce(max(id),0) FROM arrivals WHERE date_kst=?', (date,)).fetchone()[0]
     cursor = 0
     while rows := arrival_batch(store, date, cursor, through=through):
         matcher.write(store, rows)
         cursor = rows[-1]['sequence']
+
+
+def reclassify_arrivals(store, date, config):
+    """2026-12-15 이전 규칙의 left_censored 도착을 새 기준으로 다시 분류하고, 그 날 지연을 다시 계산한다.
+
+    직전 관측은 수집기와 같은 기준(같은 운행일·노선·열차·방향의 fresh 위치 중 바로 앞)으로 찾는다.
+    원본 positions는 바꾸지 않는다. 여러 번 실행해도 결과가 같다.
+    """
+    rows = store.db.execute("SELECT event_id, line, train_no, direction, observed_at FROM arrivals "
+                            "WHERE date_kst=? AND quality='left_censored'", (date,)).fetchall()
+    counts = defaultdict(int)
+    for row in rows:
+        previous = store.db.execute(
+            "SELECT observed_at FROM positions WHERE date_kst=? AND line=? AND train_no=? AND observed_at<? "
+            "AND direction=? AND observed_at IS NOT NULL ORDER BY observed_at DESC LIMIT 1",
+            (date, row['line'], row['train_no'], row['observed_at'], row['direction'])).fetchone()
+        gap = (source_time(row['observed_at']) - source_time(previous[0])).total_seconds() if previous else None
+        quality = arrival_quality(gap)
+        counts[quality] += 1
+        with store.db:
+            store.db.execute('UPDATE arrivals SET quality=? WHERE event_id=?', (quality, row['event_id']))
+    match_delays(store, date, config)
+    return dict(counts)

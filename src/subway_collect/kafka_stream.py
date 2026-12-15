@@ -20,6 +20,7 @@ LOG = logging.getLogger('subway.kafka')
 def position_event(row):
     normalized = dict(row)
     normalized.pop('relay_rowid', None)
+    normalized.pop('id', None)  # PostgreSQL 순번. 이벤트 내용에는 넣지 않는다.
     payload = json.loads(normalized.pop('payload_json'))
     key = dumps([row['date_kst'], row['line'], row['direction'], row['train_no']])
     event = dict(schema_version=1, event_id=row['event_id'], source='seoul_subway',
@@ -42,7 +43,7 @@ class PositionRelay:
         if self.state is None:
             if start not in ('beginning', 'latest'):
                 raise ValueError('First run requires --start beginning or --start latest')
-            row = store.db.execute('SELECT rowid,event_id FROM positions ORDER BY rowid DESC LIMIT 1').fetchone() if start == 'latest' else None
+            row = store.db.execute('SELECT id,event_id FROM positions ORDER BY id DESC LIMIT 1').fetchone() if start == 'latest' else None
             self.state = dict(rowid=row[0] if row else 0, event_id=row[1] if row else None,
                               destination=self.destination, initial_start=start)
             store.put(self.checkpoint_key, self.state)
@@ -51,12 +52,12 @@ class PositionRelay:
 
     def step(self):
         cursor = self.state['rowid']
-        # Refuse silent loss if retention/VACUUM/replacement changed source rowids.
+        # 보관 정리 등으로 원본 순번이 바뀌었으면 조용히 건너뛰지 말고 멈춘다.
         if cursor:
-            previous = self.store.db.execute('SELECT event_id FROM positions WHERE rowid=?', (cursor,)).fetchone()
+            previous = self.store.db.execute('SELECT event_id FROM positions WHERE id=?', (cursor,)).fetchone()
             if not previous or previous[0] != self.state['event_id']:
                 raise ValueError('Source cursor changed; stop retention/VACUUM and reconcile before replay')
-        rows = self.store.db.execute('SELECT rowid AS relay_rowid,* FROM positions WHERE rowid>? ORDER BY rowid LIMIT ?',
+        rows = self.store.db.execute('SELECT id AS relay_rowid,* FROM positions WHERE id>? ORDER BY id LIMIT ?',
                                      (cursor, self.batch_size)).fetchall()
         if not rows:
             return 0
@@ -159,13 +160,11 @@ def main(argv=None):
         finally:
             consumer.close()
         return 0 if received == args.count else 1
-    if not (args.root / 'data' / 'subway.sqlite3').is_file():
-        parser.error('Collector database missing under --root; collect data first')
     store = Store(args.root, initialize=False)
     try:
         if args.command == 'status':
             state = store.get('kafka:positions:v1:' + args.stream_id)
-            pending = store.db.execute('SELECT count(*) FROM positions WHERE rowid>?',
+            pending = store.db.execute('SELECT count(*) FROM positions WHERE id>?',
                                       (state['rowid'] if state else 0,)).fetchone()[0]
             print(dumps(dict(checkpoint=state, pending_positions=pending)))
             return 0

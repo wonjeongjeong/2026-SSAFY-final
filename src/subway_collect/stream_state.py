@@ -9,11 +9,11 @@ import time
 from datetime import timedelta
 
 from .config import Config, now, source_time
-from .derive import DelayMatcher
+from .derive import DelayMatcher, arrival_quality
 from .storage import Store, dumps, identity
 
 PREFIX = 'subway:live:v1:'
-FRESH = 90
+FRESH = 90  # 실시간 지도 전용: 90초 넘게 새 기록이 없는 열차는 "지금 여기 있다"고 띄우지 않는다.
 SAVE = """
 local old = redis.call('GET', KEYS[1])
 if old and tonumber(cjson.decode(old).observed_epoch) >= tonumber(ARGV[1]) then return 0 end
@@ -46,7 +46,7 @@ class Processor:
         observed, current = source_time(event.get('source_timestamp')), self.clock()
         if observed is None or not -5 <= (current-observed).total_seconds() <= FRESH:
             return 'stale'
-        if p.get('quality') != 'fresh' or p.get('observed_at') != event['source_timestamp']:
+        if p.get('quality') not in ('ok', 'fresh') or p.get('observed_at') != event['source_timestamp']:
             return 'stale'
         key = PREFIX + identity([p['date_kst'], p['line'], p['direction'], p['train_no']])
         previous = self.cache.get(key)
@@ -62,12 +62,11 @@ class Processor:
             old and old['station_id'] == p['station_id'] and old['train_status'] in ('1', '2'))
         if new_arrival:
             gap = epoch-previous['observed_epoch'] if previous else None
-            bounded = gap is not None and 0 < gap <= FRESH
+            quality = arrival_quality(gap)
             arrival = dict(event_id=identity(['arrival', event['event_id']]), date_kst=p['date_kst'],
                 dow=p['dow'], line=p['line'], train_no=p['train_no'], direction=p['direction'],
                 station_name=p.get('station_name'), observed_at=observed.isoformat(),
-                lower_bound_at=old['observed_at'] if bounded else None,
-                quality='bounded_observation' if bounded else 'left_censored', position_payload=dumps(raw))
+                quality=quality, destination=raw.get('statnTnm'), position_payload=dumps(raw))
             tick = time.monotonic()
             if self.matcher is None or self.date != p['date_kst'] or tick >= self.refresh_at:
                 self.matcher = self.matcher_factory(p['date_kst'])
@@ -94,11 +93,10 @@ def snapshot(cache, current=None, store=None):
     history=[]
     if store is not None:
         try:
-            store.db.execute('PRAGMA temp_store=MEMORY')
             since=(current.replace(hour=0,minute=0,second=0,microsecond=0)-timedelta(days=30)).date().isoformat()
             cursor=store.db.execute(
                 "SELECT d.line,d.station_name,COALESCE(t.direction,s.direction) AS direction,"
-                "d.dow,substr(d.scheduled_at,12,2) AS hour,"
+                "d.dow,to_char(d.scheduled_at,'HH24') AS hour,"
                 "avg(d.delay_seconds) AS delay_seconds,count(*) AS samples "
                 "FROM delays d "
                 "LEFT JOIN timetable t ON t.event_id=d.timetable_event_id "
@@ -175,8 +173,8 @@ class MatcherCache:
         self.signature, self.matcher = None, None
 
     def __call__(self, date):
-        api = tuple(self.store.db.execute('SELECT count(*),max(rowid) FROM timetable WHERE fetched_date=?',(date,)).fetchone())
-        static = tuple(self.store.db.execute('SELECT count(*),max(rowid),max(loaded_at) FROM static_timetable').fetchone())
+        api = tuple(self.store.db.execute('SELECT count(*),max(event_id) FROM timetable WHERE fetched_date=?',(date,)).fetchone())
+        static = tuple(self.store.db.execute('SELECT count(*),max(event_id),max(loaded_at) FROM static_timetable').fetchone())
         from .derive import static_day_type
         signature = (date,api,static,static_day_type(self.store,date,self.config))
         if signature != self.signature:

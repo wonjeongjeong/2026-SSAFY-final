@@ -13,11 +13,11 @@ from collections import Counter
 from datetime import datetime, timedelta
 import json
 from pathlib import Path
-import sqlite3
 import sys
 
 ROOT = Path(__file__).resolve().parents[1]
-DB = ROOT / 'data' / 'subway.sqlite3'
+sys.path.insert(0, str(ROOT / 'src'))
+from subway_collect.db import connect  # noqa: E402
 
 
 def q(values, p):
@@ -32,8 +32,7 @@ def at(date, value):
 
 
 def main():
-    db = sqlite3.connect(f'{DB.as_uri()}?mode=ro', uri=True)
-    db.row_factory = sqlite3.Row
+    db = connect(ROOT)
     date = sys.argv[1] if len(sys.argv) > 1 else db.execute('SELECT max(date_kst) FROM delays').fetchone()[0]
     print(f'== {date} 매칭 품질 ==')
 

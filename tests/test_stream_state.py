@@ -48,7 +48,7 @@ class StreamTests(Fixture):
 
     def event(self, seconds, status='0'):
         self.save(seconds, status)
-        row = self.store.db.execute('SELECT rowid AS relay_rowid,* FROM positions ORDER BY rowid DESC LIMIT 1').fetchone()
+        row = self.store.db.execute('SELECT id AS relay_rowid,* FROM positions ORDER BY id DESC LIMIT 1').fetchone()
         return json.loads(position_event(row)[1])
 
     def test_bounded_arrival_matches_existing_rules_and_reaches_snapshot(self):
@@ -57,8 +57,15 @@ class StreamTests(Fixture):
         feed = snapshot(self.cache, self.current)
         self.assertEqual(feed['source'], 'kafka_redis')
         self.assertEqual(feed['delays'][0]['delay_seconds'], 60)
-        self.assertEqual(feed['delays'][0]['lower_delay_seconds'], 30)
         self.assertEqual(feed['positions'][0]['trainNo'], '2001')
+
+    def test_skipped_events_still_give_live_delay(self):
+        self.current = TUESDAY+timedelta(seconds=1)
+        self.processor.process(self.event(0))
+        self.current = TUESDAY+timedelta(seconds=151)
+        self.assertEqual(self.processor.process(self.event(150, '1')), 'stored')
+        delay = snapshot(self.cache, self.current)['delays'][0]
+        self.assertEqual(delay['delay_seconds'], 180)
 
     def test_restart_duplicate_and_reversal_do_not_change_state(self):
         earlier, arrival = self.event(0), self.event(30, '1')

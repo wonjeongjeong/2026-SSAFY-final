@@ -1,2 +1,4 @@
 confluent-kafka==2.12.2
 redis==5.2.1
+psycopg[binary]>=3.2
+pyarrow>=15
