@@ -1,8 +1,9 @@
 """SQLite(data/subway.sqlite3) → PostgreSQL 이전. 수집기를 멈춘 상태에서 한 번 실행한다.
 
 무엇을 옮기나
-  - positions(15초 위치 원본): 최근 --keep-days일(기본 7일)만 PostgreSQL로.
-    그 이전 날짜는 data/archive/positions/date=YYYY-MM-DD/positions.parquet 로 저장 (Spark가 읽는 보관용).
+  - positions(15초 위치 원본)·arrival_samples(도착정보 검증 샘플, 가장 큰 표):
+    최근 --keep-days일(기본 7일)만 PostgreSQL로. 그 이전 날짜는
+    data/archive/<표>/date=YYYY-MM-DD/<표>.parquet 로 저장 (Spark가 읽는 보관용).
   - 그 밖의 모든 표: 전부 PostgreSQL로.
   - positions·arrivals·requests·gaps의 SQLite 순번(rowid/id)은 PostgreSQL id로 그대로 옮긴다.
     그래서 Kafka 전달기와 지연 처리기가 기억하는 "어디까지 읽었나"(checkpoints)도 그대로 맞는다.
@@ -36,6 +37,7 @@ TABLES = ['checkpoints', 'requests', 'gaps', 'reference_files', 'reference_rows'
           'congestion', 'notices', 'timetable', 'static_timetable', 'kric_timetable',
           'arrival_samples', 'positions', 'arrivals', 'delays']
 KEEP_ROWID = {'positions', 'arrivals'}           # SQLite rowid → PostgreSQL id
+ARCHIVED = ('positions', 'arrival_samples')      # 최근 며칠만 PostgreSQL, 나머지는 Parquet
 NULL_IF_EMPTY = {'timestamp with time zone', 'date', 'integer', 'bigint', 'double precision', 'jsonb', 'numeric'}
 BATCH = 20_000
 
@@ -73,7 +75,9 @@ def plan(src, pg, keep_days):
     dates = [r[0] for r in src.execute('SELECT DISTINCT date_kst FROM positions ORDER BY 1')]
     last = date.fromisoformat(dates[-1]) if dates else date.today()
     cutoff = (last - timedelta(days=keep_days - 1)).isoformat()
-    return cutoff, [d for d in dates if d < cutoff], [d for d in dates if d >= cutoff]
+    old = {t: [r[0] for r in src.execute(f'SELECT DISTINCT date_kst FROM {t} WHERE date_kst<? ORDER BY 1', (cutoff,))]
+           for t in ARCHIVED}
+    return cutoff, old, [d for d in dates if d >= cutoff]
 
 
 def reclassified(src, columns, rows, counts):
@@ -136,21 +140,21 @@ def migrate_table(src, pg, table, where='', params=(), replace=False):
     return total
 
 
-def archive_positions(src, dates):
+def archive(src, table, dates):
     import pyarrow as pa
     import pyarrow.parquet as pq
-    columns = ['rowid'] + sqlite_columns(src, 'positions')
+    columns = ['rowid'] + sqlite_columns(src, table)
     schema = pa.schema([(c, pa.int64() if c == 'rowid' else pa.string()) for c in columns])
     for day in dates:
-        folder = ROOT / 'data' / 'archive' / 'positions' / f'date={day}'
-        target = folder / 'positions.parquet'
+        folder = ROOT / 'data' / 'archive' / table / f'date={day}'
+        target = folder / f'{table}.parquet'
         if target.exists():
             print(f'  {day}: 이미 있음 → 건너뜀')
             continue
         folder.mkdir(parents=True, exist_ok=True)
         temp = target.with_suffix('.parquet.tmp')
         total = 0
-        cursor = src.execute(f"SELECT {','.join(columns)} FROM positions WHERE date_kst=? ORDER BY rowid", (day,))
+        cursor = src.execute(f"SELECT {','.join(columns)} FROM {table} WHERE date_kst=? ORDER BY rowid", (day,))
         with pq.ParquetWriter(temp, schema, compression='zstd') as writer:
             while batch := cursor.fetchmany(100_000):
                 data = list(zip(*batch))
@@ -159,7 +163,7 @@ def archive_positions(src, dates):
                 writer.write_table(pa.Table.from_arrays(arrays, schema=schema))
                 total += len(batch)
         temp.replace(target)
-        print(f'  {day}: {total:,}행 → {target.relative_to(ROOT)} ({target.stat().st_size/1e6:.0f}MB)', flush=True)
+        print(f'  {table} {day}: {total:,}행 → {target.relative_to(ROOT)} ({target.stat().st_size/1e6:.0f}MB)', flush=True)
 
 
 def reset_sequences(pg):
@@ -190,10 +194,9 @@ def verify(src, pg, cutoff):
     for table in TABLES:
         if not pg_columns(pg, table):
             continue
-        where, params = ('WHERE date_kst>=?', (cutoff,)) if table == 'positions' else ('', ())
+        where, params = ('WHERE date_kst>=?', (cutoff,)) if table in ARCHIVED else ('', ())
         a = src.execute(f'SELECT count(*) FROM {table} {where}', params).fetchone()[0]
-        b = pg.execute(f'SELECT count(*) FROM {table} ' + ('WHERE date_kst>=?' if table == 'positions' else ''),
-                       params).fetchone()[0]
+        b = pg.execute(f'SELECT count(*) FROM {table} {where}', params).fetchone()[0]
         mark = '✅' if a == b else '❌'
         ok &= a == b
         print(f'  {mark} {table:18} SQLite {a:>12,}   PostgreSQL {b:>12,}')
@@ -217,10 +220,11 @@ def main():
     pg.executescript((ROOT / 'sql' / 'postgres' / 'schema.sql').read_text(encoding='utf-8'))
     cutoff, old, recent = plan(src, pg, args.keep_days)
 
-    print(f'위치(positions): {len(recent)}일({cutoff} 이후)은 PostgreSQL로, {len(old)}일은 Parquet 보관으로.')
+    print(f'위치(positions)·도착정보 샘플(arrival_samples): {len(recent)}일({cutoff} 이후)은 PostgreSQL로, '
+          f'그 이전 {len(old["positions"])}일은 Parquet 보관으로. 아래는 PostgreSQL로 갈 행 수:')
     for table in TABLES:
-        if table == 'positions':
-            n = src.execute('SELECT count(*) FROM positions WHERE date_kst>=?', (cutoff,)).fetchone()[0]
+        if table in ARCHIVED:
+            n = src.execute(f'SELECT count(*) FROM {table} WHERE date_kst>=?', (cutoff,)).fetchone()[0]
         else:
             n = src.execute(f'SELECT count(*) FROM {table}').fetchone()[0]
         print(f'  {table:18} {n:>12,}행')
@@ -231,15 +235,16 @@ def main():
     started = time.monotonic()
     print('\n== PostgreSQL로 옮기는 중 ==')
     for table in TABLES:
-        if table == 'positions':
-            migrate_table(src, pg, table, 'WHERE date_kst>=? ORDER BY positions.rowid', (cutoff,), args.replace)
+        if table in ARCHIVED:
+            migrate_table(src, pg, table, f'WHERE date_kst>=? ORDER BY {table}.rowid', (cutoff,), args.replace)
         else:
             migrate_table(src, pg, table, f'ORDER BY {table}.rowid' if table in KEEP_ROWID else '', (), args.replace)
     reset_sequences(pg)
     pg.execute('ANALYZE')
-    if old and not args.skip_archive:
-        print('\n== 오래된 위치 → Parquet ==')
-        archive_positions(src, old)
+    if not args.skip_archive:
+        print('\n== 오래된 위치·도착정보 샘플 → Parquet ==')
+        for table in ARCHIVED:
+            archive(src, table, old[table])
     ok = verify(src, pg, cutoff)
     if not args.skip_rematch:
         print('\n== 새 규칙으로 모든 날짜 지연 다시 계산 ==')
