@@ -114,8 +114,8 @@
 | | 이용 조건(라이선스·출처 표시) | ❓ 미확인 → 각 데이터셋 페이지의 이용허락 범위를 발표 전 확인 |
 | **기술** | 수집(Python 수집기) · 서비스 원본(PostgreSQL 16) · 실시간(Kafka → Python 처리기 → Redis) · 추천(경로 탐색 엔진) | ✅ 구현 |
 | | Flink, Django + Vue로 전환 / Airflow + Spark, Elasticsearch, HDFS, pgvector, RAG·Agent 신규 | 🔄🔶 역할은 4장에서 정함 |
-| | 서버 자원: 수집 EC2 t3.micro(메모리 1GB, 스왑 2GB, 디스크 60GB) | ✅ 수집 운영 중. 과제 스택 전체(Flink·Spark·ES·HDFS·Airflow)는 1GB에 올릴 수 없음 → 4.4에서 서버 분리 |
-| **비용** | AWS: 크레딧으로 운영, 월 약 19달러(60GB 기준 추정), 11/24 크레딧 약 130달러 남음 | ✅ 수집 서버 가능. 서비스 서버 비용 ❓ → 6.4 |
+| | 서버 자원: EC2 m7i-flex.large 한 대 (CPU 2, 메모리 7.6GB, 스왑 2GB, 디스크 100GB) | ✅ 수집·스트림·PostgreSQL 운영 중. 과제 스택 전체는 Spark를 배치 때만 켜고 Flink가 기존 Python 처리를 대체하면 들어감(상시 약 5.9GB ❓) → 4.4 |
+| **비용** | AWS 크레딧으로 운영: m7i-flex.large(약 $0.12/시간) + EBS gp3 100GB + 탄력적 IP ≈ 하루 약 $3.3, 발표일까지 약 $30. 12/15 기준 크레딧 $118.37 남음 | ✅ 가능. 인스턴스 유형 변경은 측정 후 필요할 때만 (4.4 운영 규칙) |
 | | AI API: 수집 데이터 1건당 호출 0회. 사용자 질문 1건당 약 2회 호출 | 🔶 단가 ❓ 미확인 → 4.6 계산식 |
 | **일정** | 수집·추천·스트림·웹은 구현됨. 남은 일은 스택 전환, 배치·검색·AI와 검증 | 🔶 6장 일정. 발표일 ❓ 미확인 |
 
@@ -232,7 +232,7 @@
 |---|---|---|
 | **최신성** | 실시간 위치: 원천 관측 후 90초 이내만 "실시간"으로 표시 / 추천 재계산 30초 / 과거 통계: 다음 날 반영 | ✅ 90초·30초 구현. 일 배치 🔶 |
 | **신뢰성** | 같은 관측은 `event_id`(날짜·노선·원문 SHA-256)로 한 번만 저장(PostgreSQL `ON CONFLICT`). Flink는 체크포인트로 상태·오프셋을 함께 복구. 수집기는 systemd로 실패 시 10초 후 재시작. 수집 공백은 `gaps`에 기록 | ✅ (Flink 체크포인트 🔶) |
-| **보안** | 인증키·DB 비밀번호는 서버 `.env`(권한 600)에만 둔다. Git·브라우저·로그에 키 없음(응답 원문도 키를 가림). PostgreSQL·Redis·Kafka·ES·HDFS는 내부망에만 바인딩, 외부에는 Django(Nginx 뒤)만 공개. SSH는 지정 IP만 허용 | ✅ 수집 서버. 외부 공개 경로(Cloudflare 임시 터널 → Netlify 프록시)는 주소가 바뀌는 임시 방식 ❓ 발표 전 고정 방식 결정 |
+| **보안** | 인증키·DB 비밀번호는 서버 `.env`(권한 600)에만 둔다. Git·브라우저·로그에 키 없음(응답 원문도 키를 가림). PostgreSQL·Redis·Kafka·ES·HDFS는 내부망에만 바인딩, 외부에는 Django(Nginx 뒤)만 공개. SSH는 지정 IP만 허용 | ✅ 지금 구성요소(PostgreSQL·Redis·Kafka)는 127.0.0.1 바인딩. 외부 공개 경로(Cloudflare 임시 터널 → Netlify 프록시)는 주소가 바뀌는 임시 방식 ❓ 발표 전 고정 방식 결정 |
 | **확장성** | 노선 추가 = 설정 한 줄. 시간표는 출처별 테이블(`timetable`, `static_timetable`, `kric_timetable`)로 분리하고 시행일·요일 유형으로 선택. Kafka 파티션 = 열차 키, Flink 병렬도로 확장. 장기 보관은 날짜 파티션 | ✅ |
 | **성능** | 추천 API p95 2초 이내(동시 10명, 캐시 준비 상태). 일 배치 30분 이내 | ❓ 미측정 → 6장 검증 항목 |
 | **호출 예산** | 서울시 API 하루 상한 35,000건(수집 약 27,540 + 웹 조회 + 재시도) | ✅ 상한 구현. 실제 사용량 ❓ 확인 필요 |
@@ -475,7 +475,7 @@ PostgreSQL에는 최근 며칠의 위치·도착정보 원본만 두고, 전체 
 | `/subway/mart/delay_stats/stat_date=YYYY-MM-DD/` | 집계 결과 | 집계 기준일 | Parquet | 덮어쓰기 | 기간 추이, `delay_stats` 적재 |
 | `/subway/reports/date=YYYY-MM-DD/daily.pdf` | 일 리포트 | 운행일 | PDF | 덮어쓰기 | 리포트 화면 내려받기 |
 
-API 응답 원문은 지금처럼 수집 서버의 `data/raw/date=…/dow=…/<데이터셋>/*.json.gz`로 남겨, Parquet를 잘못 만들었을 때 원문에서 다시 만든다.
+API 응답 원문은 지금처럼 서버 로컬 디스크의 `data/raw/date=…/dow=…/<데이터셋>/*.json.gz`로 남겨, Parquet를 잘못 만들었을 때 원문에서 다시 만든다.
 
 ### 3.6 누락·실패 시 처리
 
@@ -549,22 +549,23 @@ flowchart LR
         TT[시간표<br/>공공데이터포털·코레일·표준데이터·KRIC]
     end
 
-    subgraph COLS[수집 서버 · EC2 t3.micro]
-        COL[수집기<br/>평일 06:30~09:30·17:30~20:30]
-        RAW[(원문 파일<br/>data/raw)]
-    end
-
-    subgraph SVC[서비스 서버 · Docker Compose]
-        K[[Kafka<br/>positions·arrivals]]
-        FL[Flink<br/>도착 판정·지연 계산]
-        PG[(PostgreSQL + pgvector<br/>서비스 원본·통계·벡터)]
-        R[(Redis<br/>최신 상태 TTL 180초)]
-        AF[Airflow<br/>평일 21:00]
-        SPARK[Spark<br/>집계·벡터·리포트]
-        HDFS[(HDFS<br/>date 파티션 Parquet·PDF)]
-        ES[(Elasticsearch<br/>stations·delay_reports)]
-        DJ[Django REST API<br/>추천 엔진·Agent]
-        VUE[Vue 3 웹 화면]
+    subgraph EC2[EC2 m7i-flex.large 한 대 · CPU 2 · 메모리 7.6GB · 디스크 100GB]
+        subgraph ALWAYS[상시 실행]
+            COL[수집기 · systemd<br/>평일 06:30~09:30·17:30~20:30]
+            RAW[(원문 파일<br/>data/raw)]
+            K[[Kafka<br/>positions·arrivals]]
+            FL[Flink<br/>도착 판정·지연 계산]
+            PG[(PostgreSQL + pgvector<br/>서비스 원본·통계·벡터)]
+            R[(Redis<br/>최신 상태 TTL 180초)]
+            HDFS[(HDFS<br/>date 파티션 Parquet·PDF)]
+            ES[(Elasticsearch<br/>stations·delay_reports)]
+            AF[Airflow<br/>평일 21:00]
+            DJ[Django REST API<br/>추천 엔진·Agent]
+            VUE[Vue 3 웹 화면<br/>빌드 파일]
+        end
+        subgraph BATCH[배치 때만 · 21:00 이후]
+            SPARK[Spark 로컬 모드<br/>집계·벡터·리포트]
+        end
     end
 
     LLM[외부 LLM·임베딩 API]
@@ -580,7 +581,7 @@ flowchart LR
     FL -->|positions·arrivals·delays| PG
     FL -->|최신 위치·검증 지연| R
 
-    AF -->|21:00| SPARK
+    AF -->|21:00 켜고·끝나면 끔| SPARK
     PG -->|그날 원본·가공| SPARK
     SPARK --> HDFS
     HDFS --> SPARK
@@ -598,7 +599,35 @@ flowchart LR
 
 **무거운 계산(지연 매칭·통계·벡터)은 미리 저장하고, 웹 API는 저장된 결과만 읽는다.** 추천 계산과 AI 답변만 요청 시 수행한다.
 
-**서버를 나누는 이유**: 수집 EC2 t3.micro는 메모리 1GB다. Flink·Spark·Elasticsearch·HDFS·Airflow는 각각 0.5~2GB를 써서, 같은 서버에 올리면 수집이 멈출 위험이 있다. 수집기는 지금 서버에 그대로 두고, 나머지는 서비스 서버 한 대에 Docker Compose로 올린다. 전체 예상 메모리는 약 10~12GB다 ❓(Kafka 1, Flink 2, PostgreSQL 1, ES 2, HDFS 1.5, Spark 2, Airflow 1.5, Django·Redis 0.5, 단위 GB). 서비스 서버를 어디에 둘지는 6.4 결정 항목이다.
+**서버 한 대에 올리고 시간대를 나눈다 (12-17 결정).** 수집기와 과제 스택 전체를 지금 EC2 한 대(m7i-flex.large)에 둔다. 수집기는 지금처럼 systemd로, 나머지는 Docker Compose로 띄운다. 인스턴스를 올리지 않고 아래 세 가지 조건으로 메모리를 맞춘다.
+
+1. **Flink가 기존 Python 처리를 대체한다.** 지금의 스트림 소비자(`stream_pipeline.py consume`)와 수집기 안의 지연 처리 프로세스(재계산 중 측정 약 1.85GB)를 끄고 그 자리에 Flink를 올린다. 둘을 함께 돌리는 것은 결과를 비교하는 전환 기간에만, 메모리를 지켜보며 한다.
+2. **Spark는 수집이 끝난 뒤 배치 때만 켠다.** Airflow가 평일 21:00에 Spark 작업을 실행하고, 끝나면 내려간다. 수집 시간(출퇴근)에는 Spark가 없다.
+3. **컨테이너마다 메모리 상한을 건다** (`mem_limit`). 어떤 구성요소가 넘쳐도 수집기와 PostgreSQL이 밀려나지 않게 한다.
+
+**메모리 배분** (❓ 최소 설정 기준 추정. 하나씩 올리며 `free -h`·`docker stats`로 측정해 이 표를 실측으로 바꾼다)
+
+| 구성요소 | 실행 방식 | 상시 | 21:00 배치 때 | 설정 |
+|---|---|---|---|---|
+| OS·기타 | — | 0.5GB | 0.5GB | |
+| 수집기 (API 호출) | systemd | 0.2GB | 0.2GB | 지연 처리는 Flink로 넘긴다 |
+| PostgreSQL + pgvector | Docker | 1.0GB | 1.0GB | `shared_buffers` 640MB (지금 값) |
+| Kafka | Docker | 0.3GB | 0.3GB | 상한 600MB (지금 값) |
+| Redis | Docker | 0.1GB | 0.1GB | 상한 96MB (지금 값) |
+| Flink | Docker | 1.2GB | 1.2GB | JobManager·TaskManager 한 프로세스, PyFlink |
+| Elasticsearch | Docker | 0.8GB | 0.8GB | 단일 노드, 힙 384~512MB, nori |
+| HDFS | Docker | 0.6GB | 0.6GB | NameNode·DataNode, 복제 1, 작은 힙 |
+| Airflow | Docker | 1.0GB | 1.0GB | LocalExecutor, 메타DB는 기존 PostgreSQL의 별도 DB |
+| Django (+ Vue 빌드 파일) | Docker | 0.2GB | 0.2GB | |
+| Spark | Docker (배치 때만) | — | 1.2GB | 로컬 모드, driver 메모리 1GB |
+| **합계** | | **약 5.9GB** | **약 7.1GB** | 스왑 2GB가 완충 |
+
+**운영 규칙**
+
+- 수집 시간(평일 06:30~09:30, 17:30~20:30)에는 Spark 작업과 대량 재계산을 하지 않는다. CPU가 2개뿐이라 Flink·Elasticsearch와 겹치면 처리가 늦어진다.
+- 측정한 사용량이 상시 6.5GB를 넘거나, 수집 시간에 스왑이 계속 늘면 인스턴스를 올리는 것을 다시 검토한다 (예: 16GB급, 비용 약 2배 ❓). 바꿀 때는 수집 시간 밖에 한다.
+- 디스크(100GB): 새 도커 이미지에 약 6GB, HDFS에 Parquet 사본이 들어간다. 12-17 기준 86% 사용 중이라 옛 SQLite(29GB)와 CSV 내보내기(22GB)를 먼저 정리하고, 매일 약 1.1GB씩 쌓이는 CSV 내보내기는 줄인다. 85%를 넘으면 정리한다.
+- 외부에는 Django(웹)만 공개하고 Kafka·PostgreSQL·Redis·Elasticsearch·HDFS·Airflow 웹 화면은 127.0.0.1에만 묶는다. Airflow·Flink 웹 화면은 SSH 터널로 본다.
 
 **Flink 작업 구성** 🔄
 
@@ -610,7 +639,7 @@ flowchart LR
 | 4 | 시간표와 짝짓기 → 지연 계산, 매칭 방법·사유 분류 | 그날 시간표 (브로드캐스트 상태, 시간표 변경 시 갱신) | `derive.DelayMatcher` |
 | 5 | 싱크: PostgreSQL(JDBC upsert), Redis(최신 상태) | — | `storage.py` 스키마, `stream_state.py` 키 |
 
-PyFlink로 작성해 Python 규칙(`derive.py`)을 그대로 import한다. 전환 중에는 기존 Python 소비자와 Flink를 같은 Kafka 토픽에 다른 consumer group으로 붙여 결과를 비교한다.
+PyFlink로 작성해 Python 규칙(`derive.py`)을 그대로 import한다. 전환 중에는 기존 Python 소비자와 Flink를 같은 Kafka 토픽에 다른 consumer group으로 붙여 결과를 비교한다. 이 비교는 메모리를 더 쓰므로 수집 시간 밖에 지난 데이터를 다시 흘려 하고, 결과가 같다고 확인되면 기존 Python 처리를 끈다.
 
 ### 4.5 실패·재처리 기준
 
@@ -635,7 +664,7 @@ PyFlink로 작성해 Python 규칙(`derive.py`)을 그대로 import한다. 전�
 | 하루 서울시 API 호출 | 약 27,540건 + 웹 조회 | 계산 ✅ / 실측 ❓ |
 | 수집 기간 | 2026-11-10 ~ 발표일, 평일만 (11/13부터) | 평일 약 25일 ❓ 발표일에 따라 |
 | 누적 위치 | ≈ **1,000만 행 이상** | ❓ 추정 |
-| 디스크 | 수집 서버 60GB 중 사용량, PostgreSQL 이전 후 크기 | ❓ 확인 필요 |
+| 디스크 | 100GB 중 82GB 사용(86%), PostgreSQL 12GB, CSV 내보내기 22GB, 옛 SQLite 29GB. 하루 약 2GB 증가(CSV 약 1.1GB) | ✅ 12/17 확인. SQLite·CSV 정리 필요 (4.4 운영 규칙) |
 
 **AI 비용** 🔶
 
@@ -917,7 +946,7 @@ PyFlink로 작성해 Python 규칙(`derive.py`)을 그대로 import한다. 전�
 | 발표 전 전체 확인 | 발표 2일 전 (D-2): 시연 순서 1~7 리허설 |
 | 데이터가 쌓이는 시간 | 위치·지연은 11/10부터 누적 중 ✅. 지연 리포트 7일 추이와 비슷한 날 벡터는 **배치 첫 실행에서 과거 날짜를 채워** 바로 가능 |
 | 외부 조건 | 서울시·공공데이터포털·KRIC 인증키 ✅. AI API 제공처·호출 한도 ❓. 공개 접속 주소 ❓ → D-3까지 결정 |
-| 서버 자원 | 서비스 서버(약 12GB) ❓ 가장 먼저 결정 |
+| 서버 자원 | 지금 EC2(m7i-flex.large) 한 대에 전체 스택을 올린다(12-17 결정, 4.4). 구성요소를 하나씩 올리며 메모리를 측정한다 |
 
 ### 6.2 작업 순서와 완료 기준
 
@@ -925,8 +954,8 @@ PyFlink로 작성해 Python 규칙(`derive.py`)을 그대로 import한다. 전�
 
 | 순서 | 작업 | 담당 | 먼저 끝나야 하는 것 | 완료 기준 |
 |---|---|---|---|---|
-| 0 | 서비스 서버 확보 + `infra/docker-compose.yml` 하나로 Kafka·Flink·PostgreSQL(pgvector)·Redis·ES·HDFS·Spark·Airflow 기동 | A | 6.4 서버 결정 | `docker compose up` 후 모든 서비스 health check 통과 |
-| 1 | PostgreSQL을 서비스 서버로 옮기고 `CREATE EXTENSION vector` | A | 0 | 수집기·스트림이 새 DB에 쓰고 `--status` 정상 |
+| 0 | 디스크 정리(옛 SQLite·CSV) 후 `infra/docker-compose.yml` 하나로 Kafka·Flink·PostgreSQL(pgvector)·Redis·ES·HDFS·Airflow 기동, 컨테이너마다 메모리 상한 (Spark는 배치 때만) | A | — | 모든 서비스 health check 통과, 상시 메모리 실측이 4.4 표 안 |
+| 1 | 지금 PostgreSQL 컨테이너(pgvector 이미지)를 compose로 옮기고 `CREATE EXTENSION vector` | A | 0 | 수집기·스트림이 그대로 쓰고 `--status` 정상 |
 | 2 | 수집기가 Kafka로 직접 전송 (DB→릴레이 제거), Kafka 장애 시 로컬 대기열 | A | 0 | 한 위치 행의 `event_id`가 Kafka → PostgreSQL → Redis에서 모두 확인 |
 | 3 | PyFlink 작업: 도착 판정·지연 계산 → PostgreSQL·Redis | A | 2 | 같은 날 재생 시 기존 `derive.py` 결과와 `delays` 일치율 보고(차이는 사유 표시). 그 뒤 Python 소비자·지연 처리 프로세스 종료 |
 | 4 | Django 프로젝트: 기존 API 6개를 DRF로 옮김(`planner.py` 등 재사용), 오류 형식 통일 | B | 1 | 같은 요청 20개에 기존 `server.py`와 응답 동일, 5.3 모든 400 사례 새 형식 |
@@ -969,18 +998,18 @@ PyFlink로 작성해 Python 규칙(`derive.py`)을 그대로 import한다. 전�
 | 12-15 | 과거 지연 집계를 스트림 API 뒤에서 5분마다 계산 | 집계에 수십 초 걸려 요청이 기다림 | API: `/snapshot` 응답 시간 |
 | 12-17 | **과제 기술 스택으로 정렬**: Python 처리기 → Flink, 표준 라이브러리 웹 → Django + Vue, 로컬 Parquet → HDFS, 신규 Airflow + Spark·Elasticsearch·pgvector·RAG·Agent | 최종 프로젝트 요구 스택 | 전 구간. 계산 규칙은 유지, 결과 일치로 전환 검증 |
 | 12-17 | pgvector는 "비슷한 날 찾기"와 RAG 근거에, Elasticsearch는 키워드·형태소 검색에 쓴다 | 지하철 데이터에서 임베딩 유사도가 의미 있는 곳은 하루 지연 패턴 비교. 역 검색은 형태소·초성이 핵심 | 데이터: `day_profiles`, `knowledge_chunks` |
-| 12-17 | 수집기는 t3.micro에 두고 나머지 스택은 서비스 서버로 분리 | 1GB로 Flink·Spark·ES 불가, 수집 중단 위험 | 구성: 서버 2대 |
+| 12-17 | 지금 EC2(m7i-flex.large, 7.6GB) 한 대에 전체 스택. Flink가 기존 Python 처리를 대체하고 Spark는 21:00 배치 때만, 컨테이너마다 메모리 상한 | 최소 설정 추정 상시 약 5.9GB·배치 때 약 7.1GB로 들어감. 인스턴스 비용 2배를 피함 | 구성: 서버 1대(4.4). 측정 후 넘치면 인스턴스 변경 재검토 |
 
 ### 6.4 결정이 필요한 항목
 
 | 항목 | 선택지 | 정할 사람·시점 |
 |---|---|---|
 | 발표일과 리허설 날짜 | — | 팀, 즉시 |
-| 서비스 서버 위치 | ① 팀원 PC Docker Compose (무료, PC가 꺼지면 실시간 경로가 멈춤) ② EC2 t3.xlarge(16GB) 시연 기간만 (크레딧 약 130달러로 가능한 기간 ❓ 계산 필요) ③ 실시간(Kafka·Flink·PostgreSQL·Redis)만 EC2, 배치·검색은 PC | 팀, 즉시 (6.2의 0번 선행) |
+| 인스턴스 유형 변경 | 4.4 메모리 표를 실측으로 채운 뒤, 상시 6.5GB를 넘거나 수집 시간에 스왑이 계속 늘면 16GB급으로 변경 검토 (비용 약 2배 ❓) | 팀, 측정 후 |
 | AI API 제공처·모델·임베딩 모델 | 교육 과정 제공 API 여부 확인 후 결정 (임베딩 차원이 `knowledge_chunks` 스키마를 정함) | B |
 | `day_profiles` 벡터 정의 | 15분 구간 × 노선 수 (예: 12구간 × 18노선 = 216차원) / 역 단위로 세분 | B, 배치 구현 전 |
 | ES 증분 색인 방식 | Logstash JDBC 입력 / Airflow 마지막 작업에서 bulk upsert | A |
-| 공개 접속 주소 | 현재 Cloudflare 임시 터널 → 고정 터널 또는 서비스 서버 직접 공개(HTTPS·보안 그룹) | A, D-3 |
+| 공개 접속 주소 | 현재 Cloudflare 임시 터널 → 고정 터널 또는 EC2 직접 공개(HTTPS·보안 그룹) | A, D-3 |
 
 ---
 
@@ -1074,14 +1103,14 @@ PyFlink로 작성해 Python 규칙(`derive.py`)을 그대로 import한다. 전�
 | `services/web/*.py` | 추천 엔진, 경로 탐색, 표준 라이브러리 서버 | `services/api/` (Django) 🔄 | `planner.py`·`journey_search.py`·`transfers.py`·`network.py` 재사용, `server.py`만 교체 |
 | `services/web/public/` | 순수 HTML/JS 화면 | `services/frontend/` (Vue 3 + Vite) 🔄 | |
 | — | RAG·Agent, 벡터 | `services/api/assistant/`, `ml/` 🔶 | |
-| `infra/kafka.compose.yml`, `*.service` | Kafka·Redis, systemd | `infra/docker-compose.yml` 🔄 | 서비스 서버 전체 스택 |
+| `infra/kafka.compose.yml`, `*.service` | Kafka·Redis, systemd | `infra/docker-compose.yml` 🔄 | EC2 한 대의 전체 스택 (수집기는 systemd 유지) |
 | `sql/postgres/schema.sql` | 서비스 원본 스키마 | 그대로 + pgvector 표 🔶 | `sql/schema.sql`(SQLite)은 이전 기록 |
 | `data/archive/` | 로컬 Parquet 보관 | HDFS `/subway/` 🔄 | |
 
 ### 8.2 지금 실행하는 방법
 
 ```bash
-# 수집기 (수집 서버). DATABASE_URL과 API 키는 .env에
+# 수집기 (EC2, systemd). DATABASE_URL과 API 키는 .env에
 python collector.py --doctor      # 설정·키 유무 확인, 네트워크 요청 없음
 python collector.py               # 평일 출퇴근 시간 수집
 python collector.py --status      # 저장 건수·매칭 상태
