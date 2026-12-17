@@ -1,12 +1,14 @@
-# 서울 지하철 출발 시각 추천 서비스
+# 수집기·운영 안내 (이전 README, 2026-12-15 기준)
+
+> 서비스 전체 기획과 기술 스택은 [README](../README.md)를 보세요. 이 문서의 SQLite 설명은 12/15 PostgreSQL 전환 이전 내용이 섞여 있습니다.
 
 ## 로컬 웹 실행
 
 `start_web.cmd`를 실행하거나 `python services/web/server.py`를 실행한 뒤 **http://127.0.0.1:5173** 에 접속하세요. 외부 패키지 설치 없이 Python 3.10 이상으로 실행합니다.
 
-19개 노선 지도와 역 검색에서 출발역·도착역·목표 시각을 설정하면 **실제 시간표와 현재 도착정보를 이용해 여러 경로를 비교**합니다. 빠른 도착·늦은 출발·여유 있는 출발·환승 적은 경로를 나눠 보여주고 15초마다 다시 계산합니다. 로컬 PC의 기존 `subway-collector` SSH 설정과 시간표 캐시가 필요합니다. **혼잡 대기는 사용자 시나리오이며, 9호선은 현재 일부 운행 시간표만 확보했습니다.** [실행 안내](services/web/README.md) · [계산 방식과 한계](docs/live-route-draft.md)
+19개 노선 지도와 역 검색에서 출발역·도착역·목표 시각을 설정하면 **실제 시간표와 현재 도착정보를 이용해 여러 경로를 비교**합니다. 빠른 도착·늦은 출발·여유 있는 출발·환승 적은 경로를 나눠 보여주고 15초마다 다시 계산합니다. 로컬 PC의 기존 `subway-collector` SSH 설정과 시간표 캐시가 필요합니다. **혼잡 대기는 사용자 시나리오이며, 9호선은 현재 일부 운행 시간표만 확보했습니다.** [실행 안내](../services/web/README.md) · [계산 방식과 한계](live-route-draft.md)
 
-열차 지연과 환승 대기, 혼잡으로 인한 추가 대기를 고려해 목표 도착 시각에 맞는 열차를 추천하는 프로젝트입니다. 현재 구현 범위는 **출퇴근 데이터 수집·지연 관측값 생성과 로컬 실시간 경로 초안**입니다. 실시간 수집은 19개 노선, 15초 간격이며 일반·급행·특급 구분과 도착예정시간을 보존합니다. 수집기의 지연 매칭은 1~8호선과 공식 XLSX 적재 후 코레일 5개 노선을 지원합니다. 웹 계산용 시간표는 별도 보완 스크립트로 19개 노선 자료를 확보했습니다. [수신 확인과 설정](docs/realtime-coverage.md)
+열차 지연과 환승 대기, 혼잡으로 인한 추가 대기를 고려해 목표 도착 시각에 맞는 열차를 추천하는 프로젝트입니다. 현재 구현 범위는 **출퇴근 데이터 수집·지연 관측값 생성과 로컬 실시간 경로 초안**입니다. 실시간 수집은 19개 노선, 15초 간격이며 일반·급행·특급 구분과 도착예정시간을 보존합니다. 수집기의 지연 매칭은 1~8호선과 공식 XLSX 적재 후 코레일 5개 노선을 지원합니다. 웹 계산용 시간표는 별도 보완 스크립트로 19개 노선 자료를 확보했습니다. [수신 확인과 설정](realtime-coverage.md)
 
 ## 지금 수집하는 범위
 
@@ -124,7 +126,7 @@ python ../../../collector.py --status    # static_timetables에 노선·요일·
 
 ## 프로젝트 구성과 다음 단계
 
-Kafka 이후 단계는 [실시간 처리·Redis·웹 연결](docs/stream-serving.md)을 참고하세요.
+Kafka 이후 단계는 [실시간 처리·Redis·웹 연결](stream-serving.md)을 참고하세요.
 `stream_pipeline.py`가 위치 스트림으로 도착·지연을 계산하고 Redis 최신 상태 API를 제공합니다.
 
 ### KRIC 추가 시간표
@@ -162,4 +164,4 @@ services/            # FastAPI·웹 서비스 설계
 infra/               # 로컬 Kafka Compose·EC2 전송 서비스 템플릿
 ```
 
-Kafka 위치 전송기와 로컬 웹 초안이 구현되어 있습니다. `kafka_pipeline.py`는 기존 SQLite에 커밋된 위치를 별도 프로세스에서 Kafka로 보내며, 실패 시 마지막 ACK 체크포인트부터 재시도합니다. [Kafka 실행·EC2 연결 방법](pipelines/streaming/README.md)을 참고하세요. Flink·Redis 및 스트림 결과의 추천 API 연결, Spark·Airflow·ML은 후속 범위입니다. 상세 내용은 [요구사항](docs/requirements.md), [데이터 출처와 제약](docs/data-sources.md), [데이터 계약](docs/data-contract.md)을 참고하세요.
+Kafka 위치 전송기와 로컬 웹 초안이 구현되어 있습니다. `kafka_pipeline.py`는 기존 SQLite에 커밋된 위치를 별도 프로세스에서 Kafka로 보내며, 실패 시 마지막 ACK 체크포인트부터 재시도합니다. [Kafka 실행·EC2 연결 방법](../pipelines/streaming/README.md)을 참고하세요. Flink·Redis 및 스트림 결과의 추천 API 연결, Spark·Airflow·ML은 후속 범위입니다. 상세 내용은 [요구사항](requirements.md), [데이터 출처와 제약](data-sources.md), [데이터 계약](data-contract.md)을 참고하세요.
