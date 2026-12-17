@@ -194,6 +194,25 @@ def station_resolver(store, date, rows=None):
 
 INFERRED_MAX_SECONDS = 1200
 
+# 출발역 기준 짝짓기 (2026-12-17). 실시간 열차번호가 시간표 번호와 다른 노선에서만 쓴다.
+#   - 9호선: 같은 번호가 매일 같은 시각에 오지만 같은 번호의 시간표 열차와는 다른 열차다 (번호 짝 78%가 5분 넘게 어긋남)
+#   - 공항철도: 일부 번호가 매일 같은 크기로 어긋난다 (37%)
+#   - 신분당선: 실시간 번호가 운행이 아니라 차량이라 하루에 여러 운행에 쓰인다 (84%)
+# 같은 번호·같은 종착역으로 이어지는 관측을 한 운행으로 보고, 출발역을 떠난 뒤 처음 도착한 역의 시각으로
+# 출발역·종착역·급행이 같은 시간표 운행 중 가장 가까운 것과 짝짓는다. 12/15~16 조회로 5분 넘게 어긋나는
+# 도착이 신분당선 0.4%, 9호선 5.5%, 공항철도 9.1%로 줄었다.
+# 한계: 출발역에서 배차 간격의 절반보다 늦게 떠나면 다음 운행과 짝지어져 지연이 작게 보인다.
+ORIGIN_PAIRING_LINES = frozenset({'신분당선', '9호선', '공항철도'})
+# 공항철도 검암 출발 운행은 출발 시각 기준을 바꿔도 35%가 5분 넘게 어긋난다. 원인 확인 전까지 뺀다.
+ORIGIN_PAIRING_EXCLUDED = frozenset({('공항철도', '검암')})
+# 1등과 2등 후보의 차이가 이보다 작으면 어느 운행인지 확신할 수 없다.
+AMBIGUOUS_PAIRING_SECONDS = 60
+# 운행은 종착역이 바뀔 때만 나눈다. 시간 간격으로는 수집 시간대가 바뀔 때(4시간)만 나눈다.
+# 공항철도 직통은 서울역을 떠난 뒤 약 45분 동안 관측이 없으므로 짧은 간격으로 나누면 운행이 잘린다.
+RUN_GAP_SECONDS = FIRST_SEEN_GAP_SECONDS
+EXPRESS_CODES = {'1', '7'}
+EXPRESS_RUN_TYPES = {'급행', '직통'}
+
 
 def number_variants(train, line):
     """위치 API 열차번호와 같은 열차일 수 있는 시간표 표기 → 방법 이름. 2026-11-11 실데이터에서 본 것만 둔다.
@@ -230,8 +249,15 @@ class DelayMatcher:
         trains = defaultdict(set)       # line -> 시간표 열차번호
         linked = defaultdict(set)       # (line, train) -> 연계 열차번호
         wild = defaultdict(list)        # 방향 없는 표준데이터: (line, 숫자 번호, station) -> [(row, scheduled, destination, origin)]
+        trips = defaultdict(dict)       # 출발역 기준 짝짓기 노선: line -> {운행 키: 운행}
         for row in rows:
             payload = json.loads(row['payload_json'] or '{}')
+            if row['line'] in ORIGIN_PAIRING_LINES:
+                key = (payload.get('trainNoRaw') or row['train_no'], payload.get('dptreStnNm'), payload.get('arvlStnNm'))
+                trip = trips[row['line']].setdefault(key, dict(
+                    key=key, origin=payload.get('dptreStnNm'), destination=payload.get('arvlStnNm'),
+                    express=payload.get('runType') in EXPRESS_RUN_TYPES, stops={}))
+                trip['stops'][row['station_name']] = ({'event_id': row['event_id']}, schedule_at(date, row['arrival_time']))
             if row['direction'] == WILDCARD:
                 wild[(row['line'], row['train_no'], row['station_name'])].append(
                     ({'event_id': row['event_id']}, schedule_at(date, row['arrival_time']),
@@ -244,9 +270,80 @@ class DelayMatcher:
                 ({'event_id': row['event_id']}, schedule_at(date, row['arrival_time']),
                  payload.get('arvlStnNm'), payload.get('dptreStnNm')))
         self.resolve, self.stops, self.trains, self.linked, self.wild = resolve, stops, trains, linked, wild
+        self.store, self.trips, self.pairings = store, trips, {}
         self.directions = defaultdict(set)
         for line, train, station, direction in stops:
             self.directions[(line, train, station)].add(direction)
+
+    def current_run(self, arrival, observed, destination):
+        """이 도착이 속한 운행의 관측(시간순). 같은 번호·같은 종착역으로 이어진 위치를 거슬러 올라간다."""
+        rows = self.store.db.execute(
+            "SELECT observed_at, station_name, express_code, payload_json->>'statnTnm' AS destination FROM positions "
+            "WHERE date_kst=? AND line=? AND train_no=? AND observed_at IS NOT NULL AND observed_at<=? "
+            "ORDER BY observed_at DESC LIMIT 5000",
+            (arrival['date_kst'], arrival['line'], arrival['train_no'], observed.isoformat())).fetchall()
+        run, later = [], None
+        for row in rows:
+            when = source_time(row['observed_at'])
+            if not same_station(arrival['line'], row['destination'], destination):
+                break
+            if later is not None and (later - when).total_seconds() > RUN_GAP_SECONDS:
+                break
+            run.append((when, row))
+            later = when
+        run.reverse()
+        return run
+
+    def origin_pairing(self, arrival, station, observed, destination):
+        """출발역 기준 짝짓기 → (status, candidates). status가 None이면 candidates로 짝지은 것."""
+        line = arrival['line']
+        trips = self.trips.get(line)
+        if not trips or not destination:
+            return 'unmatched_timetable', []
+        run = self.current_run(arrival, observed, destination)
+        if not run:
+            return 'origin_not_observed', []
+        start, first = run[0]
+        origin = self.resolve(line, first['station_name'])
+        if any(l == line and same_station(line, s, origin) for l, s in ORIGIN_PAIRING_EXCLUDED):
+            return 'origin_pairing_excluded', []
+        express = first['express_code'] in EXPRESS_CODES
+        options = [t for t in trips.values() if t['express'] == express
+                   and same_station(line, t['origin'], origin) and same_station(line, t['destination'], destination)]
+        if not options:
+            return 'origin_not_observed', []   # 운행 중간부터 봤다 (수집 시작 전부터 달리던 열차)
+        if same_station(line, station, origin):
+            return 'origin_station', []
+        key = (arrival['date_kst'], line, arrival['train_no'], start.isoformat())
+        if key not in self.pairings:
+            # 기준: 출발 뒤 처음 도착한 역 가운데 후보 운행이 서는 역. 급행은 서지 않는 역에도 '도착'이 찍힌다.
+            earlier = self.store.db.execute(
+                'SELECT station_name, observed_at FROM arrivals WHERE date_kst=? AND line=? AND train_no=? '
+                'AND observed_at>=? AND observed_at<=? AND quality IN (?,?) ORDER BY observed_at',
+                (arrival['date_kst'], line, arrival['train_no'], start.isoformat(), observed.isoformat(),
+                 *sorted(USABLE_ARRIVALS))).fetchall()
+            seen = [(self.resolve(line, r['station_name']), source_time(r['observed_at'])) for r in earlier]
+            seen.append((station, observed))
+            reference = next(((s, t) for s, t in seen if not same_station(line, s, origin)
+                              and any(s in o['stops'] for o in options)), None)
+            if reference is None:
+                return 'unmatched_timetable', []   # 아직 후보 운행이 서는 역에 도착하지 않았다. 저장하지 않는다.
+            ref_station, ref_time = reference
+            ranked = sorted((abs((ref_time - o['stops'][ref_station][1]).total_seconds()), o['key'])
+                            for o in options if ref_station in o['stops'] and o['stops'][ref_station][1] is not None)
+            if not ranked or ranked[0][0] > INFERRED_MAX_SECONDS:
+                self.pairings[key] = 'unmatched_timetable'
+            elif len(ranked) > 1 and ranked[1][0] - ranked[0][0] < AMBIGUOUS_PAIRING_SECONDS:
+                self.pairings[key] = 'ambiguous_origin_pairing'
+            else:
+                self.pairings[key] = trips[ranked[0][1]]
+        paired = self.pairings[key]
+        if isinstance(paired, str):
+            return paired, []
+        row, scheduled = paired['stops'].get(station, (None, None))
+        if row is None or scheduled is None:
+            return 'unmatched_timetable', []   # 짝지은 운행이 서지 않는 역 (급행이 지나가는 역)
+        return None, [(row, scheduled, paired['origin'])]
 
     def values(self, arrival):
         resolve, stops, trains, linked = self.resolve, self.stops, self.trains, self.linked
@@ -274,6 +371,12 @@ class DelayMatcher:
             status = 'first_seen'
         elif arrival['quality'] not in USABLE_ARRIVALS:
             status = 'unbounded_arrival'   # 2026-12-15 이전 규칙의 left_censored (재분류 전)
+        elif line in ORIGIN_PAIRING_LINES:
+            # 이 노선들은 열차번호로 짝짓지 않는다 (위 ORIGIN_PAIRING_LINES 설명)
+            status, candidates = self.origin_pairing(arrival, station, observed, destination)
+            method = 'origin_pairing'
+            if status is None:
+                status = 'matched_observation_interval'
         else:
             exact_rows = [(r, s) for r, s, _, _ in stops.get((line, train, station, direction), [])
                           if s is not None and abs((observed - s).total_seconds()) <= 3600]

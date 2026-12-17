@@ -138,16 +138,17 @@ class DerivationTests(Fixture):
         self.timetable(arrival='18:44:00')
         self.assertEqual(self.delay()[:2], ('matched_observation_interval', 60.0))
 
+    # 종착역 매칭(terminal_match)은 출발역 기준 짝짓기 노선(9호선·신분당선·공항철도)이 아닌 표준데이터 노선에 쓴다.
     def standard_timetable(self, train='E2001', destination='성수', origin='시청', arrival='18:02:00'):
         with self.store.db:
             self.store.insert('static_timetable',dict(event_id='std-'+train+destination,source='표준',source_sha256='x',
-                valid_from='2026-06-01',day_type='평일',line='9호선',train_no=normalize_train(train),station_name='강남',
+                valid_from='2026-06-01',day_type='평일',line='우이신설선',train_no=normalize_train(train),station_name='강남',
                 direction='*',arrival_time=arrival,payload_json=dumps({'dptreStnNm':origin,'arvlStnNm':destination}),
                 loaded_at='2026-12-15T00:00:00+09:00'))
 
     def seen9(self, seconds, status, station, **extra):
         row = dict(self.row(seconds,status), statnNm=station, statnId='id-'+station, statnTnm='성수', **extra)
-        save_positions(self.store,self.config,[row],TUESDAY+timedelta(seconds=seconds+1),'9호선')
+        save_positions(self.store,self.config,[row],TUESDAY+timedelta(seconds=seconds+1),'우이신설선')
 
     def test_standard_timetable_matches_by_number_and_terminal_without_direction(self):
         self.seen9(0,'1','역삼')
@@ -226,6 +227,140 @@ class DerivationTests(Fixture):
     def test_over_midnight_timetable(self):
         self.assertEqual(schedule_at('2026-11-10','25:10:00'),datetime(2026,11,11,1,10,tzinfo=KST))
         self.assertIsNone(schedule_at('2026-11-10','99:88:00'))
+
+
+class OriginPairingTests(Fixture):
+    """신분당선·9호선·공항철도: 실시간 번호 대신 출발역을 떠난 뒤 처음 도착한 역의 시각으로 시간표 운행과 짝짓는다."""
+
+    def trip(self, line, raw, stops, kind='일반'):
+        with self.store.db:
+            for order, (station, clock) in enumerate(stops):
+                self.store.insert('static_timetable', dict(
+                    event_id=f'trip-{line}-{raw}-{order}', source='표준', source_sha256='x', valid_from='2026-06-01',
+                    day_type='평일', line=line, train_no=normalize_train(raw), station_name=station, direction='*',
+                    arrival_time=clock, loaded_at='2026-12-15T00:00:00+09:00',
+                    payload_json=dumps({'trainNoRaw': raw, 'runType': kind, 'dptreStnNm': stops[0][0],
+                                        'arvlStnNm': stops[-1][0], 'order': order})))
+
+    def seen(self, line, train, seconds, status, station, destination, express='0'):
+        row = dict(trainNo=train, statnId='id-'+station, statnNm=station, updnLine='0', trainSttus=status,
+                   statnTnm=destination, directAt=express,
+                   recptnDt=(TUESDAY+timedelta(seconds=seconds)).strftime('%Y-%m-%d %H:%M:%S'))
+        save_positions(self.store, self.config, [row], TUESDAY+timedelta(seconds=seconds+1), line)
+
+    def delays(self):
+        match_delays(self.store, '2026-11-10')
+        return [tuple(r) for r in self.store.db.execute(
+            'SELECT d.station_name, d.match_status, d.delay_seconds, d.match_method FROM delays d '
+            'JOIN arrivals a ON a.event_id=d.arrival_id ORDER BY a.observed_at')]
+
+    def test_shinbundang_pairs_by_origin_departure_despite_different_number(self):
+        # 실시간 번호 '1'은 시간표 'B010'과 번호가 다르다. 18:00 광교 출발 운행과 짝지어야 한다.
+        self.trip('신분당선', 'B010', [('광교', '18:00:00'), ('광교중앙', '18:03:00'), ('상현', '18:06:00'), ('신사', '18:50:00')])
+        self.trip('신분당선', 'B012', [('광교', '18:06:00'), ('광교중앙', '18:09:00'), ('상현', '18:12:00'), ('신사', '18:56:00')])
+        self.trip('신분당선', 'B001', [('신사', '17:00:00'), ('광교', '17:50:00')])
+        self.seen('신분당선', '1', 0, '2', '광교', '신사')
+        self.seen('신분당선', '1', 220, '1', '광교중앙', '신사')
+        self.seen('신분당선', '1', 410, '1', '상현', '신사')
+        self.assertEqual(self.delays(), [('광교중앙', 'matched_observation_interval', 40.0, 'origin_pairing'),
+                                         ('상현', 'matched_observation_interval', 50.0, 'origin_pairing')])
+
+    def test_number_reused_by_next_run_pairs_again(self):
+        # 신분당선 실시간 번호는 차량이다. 신사 도착 후 종착역이 광교로 바뀌면 새 운행으로 다시 짝짓는다.
+        self.trip('신분당선', 'B010', [('광교', '18:00:00'), ('광교중앙', '18:03:00'), ('신사', '18:10:00')])
+        self.trip('신분당선', 'B011', [('신사', '18:15:00'), ('강남', '18:18:00'), ('광교', '18:25:00')])
+        self.seen('신분당선', '1', 0, '2', '광교', '신사')
+        self.seen('신분당선', '1', 200, '1', '광교중앙', '신사')
+        self.seen('신분당선', '1', 610, '1', '신사', '신사')
+        self.seen('신분당선', '1', 900, '2', '신사', '광교')
+        self.seen('신분당선', '1', 1110, '1', '강남', '광교')
+        self.assertEqual([r[:3] for r in self.delays()], [
+            ('광교중앙', 'matched_observation_interval', 20.0),
+            ('신사', 'matched_observation_interval', 10.0),       # 종착역 도착은 사용한다
+            ('강남', 'matched_observation_interval', 30.0)])
+
+    def test_ambiguous_pairing_is_not_guessed(self):
+        self.trip('신분당선', 'B010', [('광교', '18:00:00'), ('광교중앙', '18:03:00'), ('신사', '18:50:00')])
+        self.trip('신분당선', 'B012', [('광교', '18:00:50'), ('광교중앙', '18:03:50'), ('신사', '18:50:50')])
+        self.seen('신분당선', '1', 0, '2', '광교', '신사')
+        self.seen('신분당선', '1', 205, '1', '광교중앙', '신사')
+        self.assertEqual(self.delays(), [('광교중앙', 'ambiguous_origin_pairing', None, None)])
+
+    def test_run_not_seen_from_origin_is_not_paired(self):
+        # 수집 시작 전부터 달리던 열차: 출발역을 떠나는 장면이 없다
+        self.trip('신분당선', 'B010', [('광교', '18:00:00'), ('광교중앙', '18:03:00'), ('상현', '18:06:00'), ('신사', '18:50:00')])
+        self.seen('신분당선', '1', 0, '2', '광교중앙', '신사')
+        self.seen('신분당선', '1', 360, '1', '상현', '신사')
+        self.assertEqual(self.delays(), [('상현', 'origin_not_observed', None, None)])
+
+    def test_airport_express_nonstop_45_minutes_stays_one_run(self):
+        # 공항철도 직통: 서울역 출발 후 약 44분 동안 관측이 없다. 운행이 잘리지 않고 직통 운행과 끝까지 짝지어야 한다.
+        # 같은 시각 인천공항1터미널에 서는 일반 열차(더 가까운 시각)가 있어도 급행 여부가 달라 후보가 아니다.
+        self.trip('공항철도', 'A1001', [('서울', '18:00:00'), ('인천공항1터미널', '18:43:00'), ('인천공항2터미널', '18:51:00')], '직통')
+        self.trip('공항철도', 'A1003', [('서울', '18:30:00'), ('인천공항1터미널', '19:13:00'), ('인천공항2터미널', '19:21:00')], '직통')
+        self.trip('공항철도', 'A2001', [('서울', '17:38:00'), ('공덕', '17:42:00'), ('인천공항1터미널', '18:44:10'),
+                                         ('인천공항2터미널', '18:52:00')])
+        self.seen('공항철도', '1001', 0, '2', '서울역', '인천공항2터미널', express='1')
+        self.seen('공항철도', '1001', 2640, '1', '인천공항1터미널', '인천공항2터미널', express='1')
+        self.seen('공항철도', '1001', 3090, '1', '인천공항2터미널', '인천공항2터미널', express='1')
+        self.assertEqual(self.delays(), [
+            ('인천공항1터미널', 'matched_observation_interval', 60.0, 'origin_pairing'),
+            ('인천공항2터미널', 'matched_observation_interval', 30.0, 'origin_pairing')])
+
+    def test_airport_runs_from_geomam_are_excluded(self):
+        self.trip('공항철도', 'A3001', [('검암', '18:00:00'), ('계양', '18:05:00'), ('서울', '18:40:00')])
+        self.seen('공항철도', '3001', 0, '2', '검암', '서울')
+        self.seen('공항철도', '3001', 300, '1', '계양', '서울')
+        self.assertEqual(self.delays(), [('계양', 'origin_pairing_excluded', None, None)])
+
+    def test_express_passing_station_is_not_matched(self):
+        # 9호선 급행은 서지 않는 일반역에도 '도착'이 찍힌다. 그 역은 짝짓지 않고, 다음 급행역부터 짝짓는다.
+        self.trip('9호선', '9501', [('김포공항', '18:00:00'), ('마곡나루(서울식물원)', '18:04:00'), ('가양', '18:08:00'),
+                                     ('중앙보훈병원', '19:00:00')], '급행')
+        self.seen('9호선', '9501', 0, '2', '김포공항', '중앙보훈병원', express='1')
+        self.seen('9호선', '9501', 120, '1', '공항시장', '중앙보훈병원', express='1')
+        self.seen('9호선', '9501', 270, '1', '마곡나루', '중앙보훈병원', express='1')
+        self.seen('9호선', '9501', 500, '1', '가양', '중앙보훈병원', express='1')
+        self.assertEqual([r[:3] for r in self.delays()], [
+            ('공항시장', 'unmatched_timetable', None),
+            ('마곡나루(서울식물원)', 'matched_observation_interval', 30.0),
+            ('가양', 'matched_observation_interval', 20.0)])
+
+    def test_other_lines_unchanged_by_origin_pairing(self):
+        # 출발역 기준 짝짓기를 끈 결과와 켠 결과가 9호선 밖에서는 행 단위로 같아야 한다.
+        from unittest import mock
+        from src.subway_collect import derive
+        with self.store.db:
+            for station, clock in [('역삼', '18:00:30'), ('강남', '18:02:00')]:
+                self.store.insert('timetable', dict(event_id='tt-'+station, fetched_date='2026-11-10', line='2호선',
+                    train_no='2001', station_name=station, direction='0', day_type='평일', arrival_time=clock,
+                    payload_json=dumps({'dptreStnNm': '시청', 'arvlStnNm': '성수'})))
+                self.store.insert('timetable', dict(event_id='tk-'+station, fetched_date='2026-11-10', line='4호선',
+                    train_no='K4626', station_name=station, direction='0', day_type='평일', arrival_time=clock,
+                    payload_json=dumps({'dptreStnNm': '오이도', 'arvlStnNm': '성수'})))
+        self.trip('우이신설선', 'U2001', [('신설동', '18:00:00'), ('보문', '18:02:00'), ('성신여대입구', '18:04:00')])
+        self.trip('9호선', '9001', [('개화', '18:00:00'), ('김포공항', '18:05:00'), ('중앙보훈병원', '19:00:00')])
+        for seconds, station in [(10, '역삼'), (150, '강남')]:
+            self.seen('2호선', '2001', seconds, '1', station, '성수')
+            self.seen('4호선', '4626', seconds, '1', station, '성수')
+        for seconds, station in [(0, '신설동'), (130, '보문'), (250, '성신여대입구')]:
+            self.seen('우이신설선', '2001', seconds, '1' if seconds else '2', station, '성신여대입구')
+        self.seen('9호선', '7777', 0, '2', '개화', '중앙보훈병원')
+        self.seen('9호선', '7777', 330, '1', '김포공항', '중앙보훈병원')
+        query = ('SELECT d.line, d.station_name, d.match_status, d.delay_seconds, d.match_method, d.timetable_event_id '
+                 'FROM delays d ORDER BY d.line, d.observed_at')
+        with mock.patch.object(derive, 'ORIGIN_PAIRING_LINES', frozenset()):
+            match_delays(self.store, '2026-11-10')
+            before = [tuple(r) for r in self.store.db.execute(query)]
+        match_delays(self.store, '2026-11-10')
+        after = [tuple(r) for r in self.store.db.execute(query)]
+        others = lambda rows: [r for r in rows if r[0] != '9호선']
+        self.assertEqual(others(before), others(after))
+        self.assertEqual({r[0] for r in others(after)}, {'2호선', '4호선', '우이신설선'})
+        self.assertIn(('2호선', '강남', 'matched_observation_interval', 30.0, 'exact', 'tt-강남'), after)
+        self.assertIn(('4호선', '강남', 'matched_observation_interval', 30.0, 'korail_k_number', 'tk-강남'), after)
+        nine = [r for r in after if r[0] == '9호선']
+        self.assertEqual(nine, [('9호선', '김포공항', 'matched_observation_interval', 30.0, 'origin_pairing', 'trip-9호선-9001-1')])
 
 
 class StatisticsTests(Fixture):
