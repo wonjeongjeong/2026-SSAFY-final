@@ -232,6 +232,11 @@ class DerivationTests(Fixture):
 class OriginPairingTests(Fixture):
     """신분당선·9호선·공항철도: 실시간 번호 대신 출발역을 떠난 뒤 처음 도착한 역의 시각으로 시간표 운행과 짝짓는다."""
 
+    def setUp(self):
+        super().setUp()
+        # 이 수집 시간대의 첫 수집은 10분 전(17:50). 아래 열차들은 수집 도중에 운행을 시작한 것이 된다.
+        self.seen('2호선', '0000', -600, '0', '시청', '성수')
+
     def trip(self, line, raw, stops, kind='일반'):
         with self.store.db:
             for order, (station, clock) in enumerate(stops):
@@ -306,6 +311,18 @@ class OriginPairingTests(Fixture):
         self.assertEqual(self.delays(), [
             ('인천공항1터미널', 'matched_observation_interval', 60.0, 'origin_pairing'),
             ('인천공항2터미널', 'matched_observation_interval', 30.0, 'origin_pairing')])
+
+    def test_train_already_running_when_collection_starts_is_not_paired(self):
+        # 12/17 신분당선 11번: 수집이 시작될 때(17:50) 광교발 열차가 판교에 있었다. 판교발 운행도 있지만 짝짓지 않는다.
+        # 수집 도중에 광교에서 새로 출발한 운행은 그대로 짝짓는다.
+        self.trip('신분당선', 'B020', [('판교', '17:52:00'), ('청계산입구', '17:56:00'), ('신사', '18:20:00')])
+        self.trip('신분당선', 'B010', [('광교', '18:00:00'), ('광교중앙', '18:03:00'), ('신사', '18:50:00')])
+        self.seen('신분당선', '11', -590, '2', '판교', '신사')         # 첫 수집으로부터 10초
+        self.seen('신분당선', '11', -280, '1', '청계산입구', '신사')
+        self.seen('신분당선', '1', 0, '2', '광교', '신사')            # 첫 수집으로부터 10분
+        self.seen('신분당선', '1', 200, '1', '광교중앙', '신사')
+        self.assertEqual(self.delays(), [('청계산입구', 'origin_not_observed', None, None),
+                                         ('광교중앙', 'matched_observation_interval', 20.0, 'origin_pairing')])
 
     def test_airport_runs_from_geomam_are_excluded(self):
         self.trip('공항철도', 'A3001', [('검암', '18:00:00'), ('계양', '18:05:00'), ('서울', '18:40:00')])

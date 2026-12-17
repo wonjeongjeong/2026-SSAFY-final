@@ -210,6 +210,10 @@ AMBIGUOUS_PAIRING_SECONDS = 60
 # 운행은 종착역이 바뀔 때만 나눈다. 시간 간격으로는 수집 시간대가 바뀔 때(4시간)만 나눈다.
 # 공항철도 직통은 서울역을 떠난 뒤 약 45분 동안 관측이 없으므로 짧은 간격으로 나누면 운행이 잘린다.
 RUN_GAP_SECONDS = FIRST_SEEN_GAP_SECONDS
+# 수집 시간대(출근·퇴근)가 시작될 때 이미 달리던 열차는 첫 관측 역이 운행 시작역인지 알 수 없다.
+# (12/17 신분당선: 수집 시작 때 판교에 있던 광교발 열차가 판교발 운행과 짝지어져 48%가 5분 넘게 어긋남)
+# 운행의 첫 관측이 그 시간대 첫 수집으로부터 이 시간 안이면 출발역을 못 본 것으로 본다.
+SESSION_START_SECONDS = 120
 EXPRESS_CODES = {'1', '7'}
 EXPRESS_RUN_TYPES = {'급행', '직통'}
 
@@ -270,7 +274,7 @@ class DelayMatcher:
                 ({'event_id': row['event_id']}, schedule_at(date, row['arrival_time']),
                  payload.get('arvlStnNm'), payload.get('dptreStnNm')))
         self.resolve, self.stops, self.trains, self.linked, self.wild = resolve, stops, trains, linked, wild
-        self.store, self.trips, self.pairings = store, trips, {}
+        self.store, self.trips, self.pairings, self.session_starts = store, trips, {}, {}
         self.directions = defaultdict(set)
         for line, train, station, direction in stops:
             self.directions[(line, train, station)].add(direction)
@@ -278,7 +282,8 @@ class DelayMatcher:
     def current_run(self, arrival, observed, destination):
         """이 도착이 속한 운행의 관측(시간순). 같은 번호·같은 종착역으로 이어진 위치를 거슬러 올라간다."""
         rows = self.store.db.execute(
-            "SELECT observed_at, station_name, express_code, payload_json->>'statnTnm' AS destination FROM positions "
+            "SELECT observed_at, collected_at, session, station_name, train_status, express_code, "
+            "payload_json->>'statnTnm' AS destination FROM positions "
             "WHERE date_kst=? AND line=? AND train_no=? AND observed_at IS NOT NULL AND observed_at<=? "
             "ORDER BY observed_at DESC LIMIT 5000",
             (arrival['date_kst'], arrival['line'], arrival['train_no'], observed.isoformat())).fetchall()
@@ -294,6 +299,18 @@ class DelayMatcher:
         run.reverse()
         return run
 
+    def started_with_session(self, date, row):
+        """이 관측이 그 수집 시간대 첫 수집으로부터 SESSION_START_SECONDS 안인가."""
+        key = (date, row['session'])
+        if key not in self.session_starts:
+            first = self.store.db.execute('SELECT min(collected_at) FROM positions WHERE date_kst=? AND session=?',
+                                          key).fetchone()[0]
+            if first is None:
+                return True
+            self.session_starts[key] = source_time(first)
+        collected = source_time(row['collected_at'])
+        return (collected - self.session_starts[key]).total_seconds() <= SESSION_START_SECONDS
+
     def origin_pairing(self, arrival, station, observed, destination):
         """출발역 기준 짝짓기 → (status, candidates). status가 None이면 candidates로 짝지은 것."""
         line = arrival['line']
@@ -304,6 +321,8 @@ class DelayMatcher:
         if not run:
             return 'origin_not_observed', []
         start, first = run[0]
+        if self.started_with_session(arrival['date_kst'], first):
+            return 'origin_not_observed', []   # 수집 시작 때 이미 달리던 열차
         origin = self.resolve(line, first['station_name'])
         if any(l == line and same_station(line, s, origin) for l, s in ORIGIN_PAIRING_EXCLUDED):
             return 'origin_pairing_excluded', []
@@ -317,12 +336,13 @@ class DelayMatcher:
         key = (arrival['date_kst'], line, arrival['train_no'], start.isoformat())
         if key not in self.pairings:
             # 기준: 출발 뒤 처음 도착한 역 가운데 후보 운행이 서는 역. 급행은 서지 않는 역에도 '도착'이 찍힌다.
-            earlier = self.store.db.execute(
-                'SELECT station_name, observed_at FROM arrivals WHERE date_kst=? AND line=? AND train_no=? '
-                'AND observed_at>=? AND observed_at<=? AND quality IN (?,?) ORDER BY observed_at',
-                (arrival['date_kst'], line, arrival['train_no'], start.isoformat(), observed.isoformat(),
-                 *sorted(USABLE_ARRIVALS))).fetchall()
-            seen = [(self.resolve(line, r['station_name']), source_time(r['observed_at'])) for r in earlier]
+            # 도착은 이미 읽은 운행 관측에서 수집기와 같은 규칙(save_positions)으로 뽑는다.
+            # (arrivals 표에는 열차별 색인이 없어 도착마다 조회하면 그날 도착 전체를 훑는다)
+            seen, last = [], None
+            for when, row in run:
+                if row['train_status'] == '1' and not (last and last[0] == row['station_name'] and last[1] in {'1', '2'}):
+                    seen.append((self.resolve(line, row['station_name']), when))
+                last = (row['station_name'], row['train_status'])
             seen.append((station, observed))
             reference = next(((s, t) for s, t in seen if not same_station(line, s, origin)
                               and any(s in o['stops'] for o in options)), None)
