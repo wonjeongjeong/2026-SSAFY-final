@@ -161,6 +161,15 @@ class DerivationTests(Fixture):
         self.standard_timetable(destination='김포공항')   # 같은 번호라도 종착역이 다르면 다른 열차
         self.assertNotEqual(self.delay()[0], 'matched_observation_interval')
 
+    def test_realtime_station_names_resolve_to_standard_timetable_names(self):
+        from src.subway_collect.derive import canonical_station, station_resolver
+        rows = [{'line': '우이신설선', 'station_name': '4.19민주묘지'}, {'line': '경강선', 'station_name': '세종대왕릉'}]
+        resolve = station_resolver(self.store, '2026-11-10', rows)
+        self.assertEqual(resolve('우이신설선', '4.19 민주묘지'), '4.19민주묘지')
+        self.assertEqual(resolve('경강선', '세종왕릉'), '세종대왕릉')
+        self.assertEqual(canonical_station('경강선', '세종왕릉'), '세종대왕릉')
+        self.assertEqual(resolve('2호선', '세종왕릉'), '세종왕릉')   # 다른 노선에는 적용하지 않는다
+
     def test_old_left_censored_rows_are_reclassified(self):
         from src.subway_collect.derive import reclassify_arrivals
         self.seen(0,'1','역삼')
