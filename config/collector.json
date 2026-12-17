@@ -6,6 +6,7 @@
   "position_workers": 4,
   "arrival_sample_seconds": 120,
   "boarding_volume_months": 0,
+  "export_enabled": false,
   "export_interval_seconds": 3600,
   "alert_interval_seconds": 300,
   "daily_budgets": {"seoul_subway": 35000, "seoul_open": 200, "data_go_kr": 9000},

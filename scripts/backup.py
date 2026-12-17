@@ -24,7 +24,7 @@ def main():
                 path = ROOT / name
                 if path.exists():
                     archive.write(path, name)
-            for folder in ('data/raw', 'data/exports', 'data/reference'):
+            for folder in ('data/raw', 'data/reference'):
                 path = ROOT / folder
                 if path.exists():
                     for file in path.rglob('*'):

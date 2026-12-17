@@ -1,4 +1,4 @@
-"""Incremental observed delays and idle-window CSV exports in a separate process."""
+"""Incremental observed delays (and optional idle-window CSV exports) in a separate process."""
 import logging
 from logging.handlers import RotatingFileHandler
 import multiprocessing
@@ -59,15 +59,20 @@ def worker_main(config, stop):
     processor = IncrementalDelays(store, day, config)
     next_export = 0
     was_active = config.active(now())
+    # 자동 CSV 내보내기는 기본으로 끈다 (데이터는 PostgreSQL·Parquet에 있고, 하루 약 1.2GB를 차지했다).
+    # 필요하면 config의 export_enabled를 true로 두거나, 날짜별로 `collector.py --export 날짜`를 쓴다.
+    export_enabled = config.values.get('export_enabled', False)
     try:
         from .cli import lock_file
         with lock_file(store.data, name='processing.lock'):
-            LOG.info('Processing started pid=%s; exports run outside collection windows', os.getpid())
+            LOG.info('Processing started pid=%s; auto CSV export %s', os.getpid(),
+                     'on (outside collection windows)' if export_enabled else 'off')
             while not stop.is_set():
                 current, tick = now(), time.monotonic()
                 if f'{current:%Y-%m-%d}' != day:
                     match_delays(store, day, config)
-                    store.export(day)
+                    if export_enabled:
+                        store.export(day)
                     day = f'{current:%Y-%m-%d}'
                     processor = IncrementalDelays(store, day, config)
                     next_export = 0
@@ -78,7 +83,7 @@ def worker_main(config, stop):
                 was_active = active
                 # Never start a large CSV scan during collection. The collector
                 # remains independent even if an export spans the next window.
-                if not active and tick >= next_export and count == 0:
+                if export_enabled and not active and tick >= next_export and count == 0:
                     started = time.monotonic()
                     store.export(day)
                     LOG.info('Export date=%s duration_seconds=%.2f', day, time.monotonic() - started)
