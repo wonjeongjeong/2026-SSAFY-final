@@ -8,7 +8,11 @@ x-airflow: &airflow
   build: ./airflow
   image: yeoyu-airflow:2.10.5
   network_mode: host
-  env_file: ../.env            # DATABASE_URL, AIRFLOW_SECRET_KEY, AIRFLOW_ADMIN_PASSWORD
+  # DATABASE_URL, AIRFLOW_SECRET_KEY, AIRFLOW_ADMIN_PASSWORD. format: raw = 값을 글자 그대로 읽는다
+  # (기본 방식은 값 안의 $를 변수로 해석해 API 키를 망가뜨린다. docker compose 2.30 이상)
+  env_file:
+    - path: ../.env
+      format: raw
   environment:
     AIRFLOW__CORE__EXECUTOR: LocalExecutor
     AIRFLOW__CORE__LOAD_EXAMPLES: "false"
