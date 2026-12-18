@@ -1,0 +1,61 @@
+# Airflow + Spark (일 배치). 서버에서: sudo docker compose -f infra/airflow.compose.yml up -d --build
+# 메모리(12/18 로컬 실측): 웹서버 약 650MB(상한 1GB), 스케줄러 약 270MB(상한 2GB, 21:00 Spark 작업 때 약 1.5GB).
+# 웹서버는 화면용이라, 메모리가 빠듯하면 멈춰 둬도 배치는 돈다: sudo docker compose -f infra/airflow.compose.yml stop airflow-webserver
+# 네트워크는 host: PostgreSQL이 127.0.0.1:5432에만 열려 있어서. 웹 화면도 127.0.0.1:8080에만 연다(SSH 터널로 접속).
+name: yeoyu-batch
+
+x-airflow: &airflow
+  build: ./airflow
+  image: yeoyu-airflow:2.10.5
+  network_mode: host
+  env_file: ../.env            # DATABASE_URL, AIRFLOW_SECRET_KEY, AIRFLOW_ADMIN_PASSWORD
+  environment:
+    AIRFLOW__CORE__EXECUTOR: LocalExecutor
+    AIRFLOW__CORE__LOAD_EXAMPLES: "false"
+    AIRFLOW__CORE__DAGS_FOLDER: /opt/yeoyu/pipelines/batch/dags
+    AIRFLOW__CORE__DEFAULT_TIMEZONE: Asia/Seoul
+    AIRFLOW__CORE__PARALLELISM: "2"
+    AIRFLOW__CORE__DAGS_ARE_PAUSED_AT_CREATION: "true"
+    AIRFLOW__DATABASE__SQL_ALCHEMY_POOL_SIZE: "2"
+    AIRFLOW__SCHEDULER__MIN_FILE_PROCESS_INTERVAL: "120"
+    AIRFLOW__WEBSERVER__WEB_SERVER_HOST: 127.0.0.1
+    AIRFLOW__WEBSERVER__WEB_SERVER_PORT: "8080"
+    AIRFLOW__WEBSERVER__WORKERS: "1"
+    AIRFLOW__WEBSERVER__WORKER_REFRESH_BATCH_SIZE: "0"   # 주기적으로 새 worker를 하나 더 띄워 교체하는 동작을 끈다 (메모리 2배 순간)
+    AIRFLOW__WEBSERVER__DEFAULT_UI_TIMEZONE: Asia/Seoul
+    AIRFLOW__LOGGING__WORKER_LOG_SERVER_PORT: "8793"
+    YEOYU_ROOT: /opt/yeoyu
+    TZ: Asia/Seoul
+  volumes:
+    - ..:/opt/yeoyu:ro
+    - airflow-logs:/opt/airflow/logs
+  restart: unless-stopped
+
+services:
+  airflow-init:
+    <<: *airflow
+    # 기록용 표를 만들고(이미 있으면 갱신), 관리자 계정이 없을 때만 만든다.
+    command:
+      - bash
+      - -c
+      - 'airflow db migrate && (airflow users list | grep -q " admin " || airflow users create --username admin --role Admin --firstname yeoyu --lastname admin --email admin@localhost --password "$${AIRFLOW_ADMIN_PASSWORD:?.env에 AIRFLOW_ADMIN_PASSWORD를 넣어 주세요}")'
+    restart: "no"
+
+  airflow-scheduler:
+    <<: *airflow
+    command: scheduler
+    mem_limit: 2g
+    depends_on:
+      airflow-init:
+        condition: service_completed_successfully
+
+  airflow-webserver:
+    <<: *airflow
+    command: webserver
+    mem_limit: 1g                # 12/18 실측 약 650MB (gunicorn master + worker 1개)
+    depends_on:
+      airflow-init:
+        condition: service_completed_successfully
+
+volumes:
+  airflow-logs:

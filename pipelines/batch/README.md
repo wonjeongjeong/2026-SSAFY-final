@@ -1,5 +1,53 @@
-# 배치 구현 위치
+# 일 배치 (Airflow + Spark)
 
-Spark로 날짜별 원본/도착 데이터를 읽고 Airflow로 일 배치를 실행합니다. 첫 기준선은 평일/주말 × 30분 구간의 P95입니다. 요일별 표본이 충분하면 요일을 분리합니다.
+평일 21:00(저녁 수집이 20:30에 끝난 뒤) Airflow가 하루치 지연을 Spark로 집계해 PostgreSQL `delay_stats`에 넣는다.
 
-입력 품질·누락 구간·시간표 매칭률을 먼저 집계합니다. 표본 부족 시간대와 관측 공백을 지연 0으로 채우지 않습니다. 열차 혼잡도(지하철혼잡도정보)와 승하차 인원은 집계 기간이 학습·테스트 기간과 겹치는지 확인해 누수를 점검합니다. 정적 CSV는 `reference_rows`의 원본 컬럼을 여기서 해석합니다. PostgreSQL에 버전별 통계와 모델 메타데이터를 저장하는 작업은 후속 구현입니다.
+| 파일 | 역할 |
+|---|---|
+| [dags/yeoyu_daily.py](dags/yeoyu_daily.py) | DAG: `wait_for_delays` → `delay_stats` |
+| [jobs/delay_stats.py](jobs/delay_stats.py) | Spark 작업: 최근 7일·30일 지연 → 노선·역·방향·요일·시간대별 평균·P50·P90·P95 |
+| [../../infra/airflow.compose.yml](../../infra/airflow.compose.yml) | Airflow 웹서버·스케줄러 (LocalExecutor) |
+| [../../infra/airflow/Dockerfile](../../infra/airflow/Dockerfile) | Airflow 2.10.5 + Java 17 + pyspark 3.5.3 + PostgreSQL JDBC |
+
+## 작업 흐름
+1. **wait_for_delays**: 그날 도착(`arrivals`) 중 지연 행이 아직 없는 것이 0건이 될 때까지 5분마다 확인 (최대 3시간)
+2. **delay_stats**: `spark-submit --master local[2] --driver-memory 1g`
+   - 입력: 기준일까지 30일, `match_status='matched_observation_interval'`, 지연 −120~1200초
+   - 방향·시간대 규칙은 스트림 API의 30일 평균([stream_state.py](../../src/subway_collect/stream_state.py))과 같다 → 추천 코드가 같은 키로 바꿔 읽을 수 있다
+   - 요일: MON..FRI 각각 + `WEEKDAY`(평일 전체). 표본 2건 이상만, 표본 수(`samples`)를 함께 저장
+   - 같은 기준일 행을 지우고 다시 넣는다(한 트랜잭션). 여러 번 돌려도 같다
+
+기준일(stat_date) = DAG가 실행되는 날(KST). 금 21:00 실행 → 금요일 기준, 월 21:00 실행 → 월요일 기준.
+
+## 검증 (12/18, 로컬 이미지)
+- Spark 결과 360행을 PostgreSQL `percentile_cont`로 직접 계산한 값과 비교: 행 수·표본 수 일치, 평균·P50·P90·P95 차이 10⁻¹³ 이하
+- 처리 안 된 도착이 남은 날은 `wait_for_delays`가 기다림(UP_FOR_RESCHEDULE), 다 처리되면 Spark 실행
+- 스케줄러를 통한 실행 성공. 메모리: 웹서버 약 650MB, 스케줄러 평소 약 280MB, Spark 실행 중 최대 약 1.05GB
+
+## 서버에서 처음 띄우기 (수집 시간 밖에)
+```bash
+cd ~/2026-SSAFY-final && git pull
+# 1) Airflow 기록용 데이터베이스 (서비스 데이터와 분리)
+sudo docker exec subway-postgres createdb -U subway airflow
+# 2) .env에 두 줄 추가 (값은 아무도 모르게)
+echo "AIRFLOW_SECRET_KEY=$(openssl rand -hex 32)" >> .env
+echo "AIRFLOW_ADMIN_PASSWORD=$(openssl rand -base64 18)" >> .env
+# 3) 빌드·실행 (이미지 약 2GB, 처음 빌드 몇 분)
+sudo docker compose -f infra/airflow.compose.yml up -d --build
+# 4) DAG 켜기 (처음엔 꺼진 채로 만들어진다)
+sudo docker compose -f infra/airflow.compose.yml exec airflow-scheduler airflow dags unpause yeoyu_daily
+```
+DAG를 켜면 가장 최근 평일 구간이 바로 한 번 실행된다(Spark 약 1GB). 수집 시간에는 켜지 않는다.
+
+## 자주 쓰는 명령
+```bash
+AF="sudo docker compose -f infra/airflow.compose.yml exec airflow-scheduler airflow"
+$AF dags trigger yeoyu_daily -c '{"stat_date": "2026-12-17"}'      # 특정 기준일 한 번
+$AF dags backfill yeoyu_daily -s 2026-11-11 -e 2026-12-16           # 기준일 11/12 ~ 12/17 채우기
+$AF dags list-runs -d yeoyu_daily                                   # 실행 기록
+ssh -L 8080:127.0.0.1:8080 subway-collector                         # Mac에서 http://localhost:8080 (admin / .env의 AIRFLOW_ADMIN_PASSWORD)
+```
+메모리가 빠듯하면 웹 화면만 멈춰도 배치는 돈다: `sudo docker compose -f infra/airflow.compose.yml stop airflow-webserver`
+
+## 다음에 붙일 작업
+`day_profiles`(pgvector 비슷한 날), 일 리포트 PDF, 오래된 원본 → HDFS, Elasticsearch 색인
