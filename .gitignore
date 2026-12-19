@@ -3,8 +3,14 @@
 .venv-*/
 kafka-client.local.json
 config/kafka-publisher.env
+config/django.env
 __pycache__/
 *.pyc
 data/
 logs/
 backups/
+node_modules/
+services/frontend/dist/
+services/backend/static-src/
+services/backend/staticfiles/
+services/backend/db.sqlite3

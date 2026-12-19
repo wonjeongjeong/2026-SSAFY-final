@@ -1,0 +1,248 @@
+<script setup>
+import { computed, onMounted, onUnmounted, reactive, ref } from 'vue';
+import SiteHeader from './components/SiteHeader.vue';
+import IntroBanner from './components/IntroBanner.vue';
+import PlannerSidebar from './components/PlannerSidebar.vue';
+import JourneyResults from './components/JourneyResults.vue';
+import NetworkMap from './components/NetworkMap.vue';
+import CollectorPanel from './components/CollectorPanel.vue';
+import SiteFooter from './components/SiteFooter.vue';
+import MethodDialog from './components/MethodDialog.vue';
+import ToastNotice from './components/ToastNotice.vue';
+
+function localInput(date) {
+  return new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Seoul', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false }).format(date).replace(' ', 'T');
+}
+const state = reactive({
+  network: null, origin: null, destination: null, selection: 'origin',
+  deadline: localInput(new Date(Date.now() + 120 * 60_000)), allowTransfer: true,
+  safetyMinutes: 5, transferExtraMinutes: 2, skipTrains: 0, maxTransfers: 3, transferOverrides: {},
+  result: null, busy: false, formError: '', updateNote: '', category: 'fastest', selectedKey: null,
+  hasSearched: false, observations: [], collectorData: null, collectorStatus: '연결 중…', collectorError: '',
+  tripSession: null, tripBusy: false, tripError: '', toast: '',
+});
+const aboutDialog = ref(null);
+const resultsSection = ref(null);
+let requestNumber = 0, refreshTimer, collectorTimer, toastTimer;
+
+const stationById = computed(() => new Map((state.network?.stations || []).map((station) => [station.id, station])));
+const originName = computed(() => stationById.value.get(state.origin)?.name || '출발역');
+const destinationName = computed(() => stationById.value.get(state.destination)?.name || '도착역');
+const routes = computed(() => {
+  const result = state.result;
+  if (!result) return [];
+  if (state.category !== 'fewest') return result.routes?.[state.category] || [];
+  return [...(result.routes?.fastest || []), ...(result.fewer_transfers || [])]
+    .filter((trip, index, list) => list.findIndex((item) => item.route_key === trip.route_key) === index)
+    .sort((a, b) => a.transfers - b.transfers || a.arrive_ts - b.arrive_ts);
+});
+const selectedTrip = computed(() => routes.value.find((trip) => trip.route_key === state.selectedKey) || null);
+
+function notify(message) {
+  state.toast = message;
+  window.clearTimeout(toastTimer);
+  toastTimer = window.setTimeout(() => { state.toast = ''; }, 2600);
+}
+function invalidate() {
+  if (state.tripSession) return;
+  requestNumber += 1;
+  state.result = null;
+  state.selectedKey = null;
+  state.updateNote = '';
+  state.formError = '';
+}
+function setOrigin(id) { if (id !== state.origin) { state.origin = id; invalidate(); } }
+function setDestination(id) { if (id !== state.destination) { state.destination = id; invalidate(); } }
+function setDeadline(value) { state.deadline = value; invalidate(); }
+function setDeadlineAfter(minutes) { setDeadline(localInput(new Date(Date.now() + minutes * 60_000))); }
+function setSelection(which) { state.selection = which; }
+function selectStation(id) {
+  if (!id || !stationById.value.has(id)) return;
+  if (state.selection === 'origin') setOrigin(id); else setDestination(id);
+  if (state.selection === 'origin') state.selection = 'destination';
+}
+function resetSelection() {
+  setOrigin(null); setDestination(null);
+  state.selection = 'origin';
+}
+function swapStations() {
+  const previous = state.origin;
+  state.origin = state.destination;
+  state.destination = previous;
+  invalidate();
+}
+function quickRoute({ origin, destination, offset }) {
+  state.origin = origin;
+  state.destination = destination;
+  state.allowTransfer = true;
+  state.deadline = localInput(new Date(Date.now() + offset * 60_000));
+  state.selection = 'origin';
+  invalidate();
+  search();
+}
+function chooseCategory(category) {
+  state.category = category;
+  if (!routes.value.some((trip) => trip.route_key === state.selectedKey)) state.selectedKey = routes.value[0]?.route_key || null;
+}
+function selectTrip(key) { state.selectedKey = key; }
+
+async function search({ scroll = false } = {}) {
+  if (state.tripSession) return updateTrip();
+  if (state.busy) return;
+  if (!state.origin || !state.destination) {
+    state.formError = '출발역과 도착역을 목록에서 선택해 주세요.';
+    return;
+  }
+  state.busy = true;
+  state.formError = '';
+  state.hasSearched = true;
+  const request = ++requestNumber;
+  const params = {
+    origin: state.origin, destination: state.destination, deadline: state.deadline,
+    allow_transfer: state.allowTransfer, safety_minutes: Number(state.safetyMinutes),
+    transfer_extra_minutes: Number(state.transferExtraMinutes), boarding_seconds: 30,
+    skip_trains: Number(state.skipTrains), max_transfers: Number(state.maxTransfers),
+    transfer_overrides: state.transferOverrides,
+  };
+  try {
+    const response = await fetch('/api/recommendations', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(params) });
+    const result = await response.json();
+    if (request !== requestNumber) return;
+    if (!response.ok) throw new Error(result.error || '계산에 실패했습니다.');
+    const previous = state.result;
+    state.result = result;
+    if (!routes.value.some((trip) => trip.route_key === state.selectedKey)) state.selectedKey = routes.value[0]?.route_key || null;
+    if (previous?.earliest && result.earliest) {
+      const change = Math.round((result.earliest.arrive_ts - previous.earliest.arrive_ts) / 60);
+      state.updateNote = change ? `이전 계산보다 가장 빠른 도착이 ${Math.abs(change)}분 ${change > 0 ? '늦어졌습니다' : '빨라졌습니다'}.` : '최신 열차 정보를 반영했습니다.';
+    } else state.updateNote = '';
+    try { localStorage.setItem('yeoyu-route', JSON.stringify({ origin: state.origin, destination: state.destination })); } catch { /* storage may be disabled */ }
+    if (scroll && window.innerWidth < 781) resultsSection.value?.$el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  } catch (error) {
+    if (request !== requestNumber) return;
+    state.formError = error.message;
+    if (state.result) state.updateNote = '갱신 실패 · 이전 계산 결과를 표시합니다.';
+  } finally {
+    if (request === requestNumber) state.busy = false;
+  }
+}
+
+async function refreshCollector() {
+  try {
+    const response = await fetch('/api/collector', { cache: 'no-store' });
+    if (!response.ok) throw new Error('수집 내역을 가져오지 못했습니다.');
+    const data = await response.json();
+    if (!data.available) throw new Error(data.error || '수집 내역을 가져오지 못했습니다.');
+    state.collectorData = data;
+    state.observations = data.lines || [];
+    state.collectorError = '';
+    state.collectorStatus = `EC2 ${data.service === 'active' ? '가동 중' : '상태 확인 필요'} · ${data.active_window ? '수집 시간대' : '수집 대기'} · ${new Intl.DateTimeFormat('ko-KR', { timeZone: 'Asia/Seoul', hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false }).format(new Date(data.fetched_at))} 확인`;
+  } catch (error) {
+    state.collectorError = error.message;
+    state.collectorStatus = 'EC2 연결 실패';
+  }
+}
+
+async function updateTrip() {
+  const session = state.tripSession;
+  if (!session || state.tripBusy || document.visibilityState !== 'visible') return;
+  const leg = session.currentLeg;
+  state.tripBusy = true;
+  state.tripError = '';
+  try {
+    const response = await fetch('/api/trip/update', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({
+      trip_id: leg.trip_id, service_date: leg.service_date, start_index: leg.start_index, end_index: leg.end_index,
+      destination: session.destination, transfer_extra_minutes: session.transferExtra,
+      boarding_seconds: session.boardingSeconds, max_transfers: session.maxTransfers, transfer_overrides: session.overrides,
+    }) });
+    const value = await response.json();
+    if (!response.ok) throw new Error(value.error || '이동 경로를 갱신하지 못했습니다.');
+    if (state.tripSession === session) session.latest = value;
+  } catch (error) {
+    if (state.tripSession === session) state.tripError = error.message;
+  } finally { state.tripBusy = false; }
+}
+function startTrip() {
+  if (!selectedTrip.value?.legs?.length) return;
+  state.tripSession = {
+    currentLeg: selectedTrip.value.legs[0], destination: state.destination,
+    initialArrival: selectedTrip.value.arrive_at, latest: null,
+    transferExtra: state.transferExtraMinutes, boardingSeconds: 30, maxTransfers: state.maxTransfers,
+    overrides: { ...state.transferOverrides },
+  };
+  updateTrip();
+}
+function advanceTrip(continuation) {
+  const next = continuation?.legs?.[0];
+  if (!next || !state.tripSession) return;
+  state.tripSession.currentLeg = next;
+  state.tripSession.latest = null;
+  updateTrip();
+}
+function stopTrip() { state.tripSession = null; state.tripError = ''; }
+function refreshNow() { return state.tripSession ? updateTrip() : search(); }
+function onVisibility() {
+  if (document.visibilityState !== 'visible') return;
+  if (state.tripSession && state.tripSession.latest?.status !== 'complete') updateTrip();
+  else if (state.hasSearched && new Date(state.deadline) > new Date()) search();
+}
+
+onMounted(async () => {
+  try {
+    const response = await fetch('/api/network');
+    if (!response.ok) throw new Error('노선도를 불러오지 못했습니다.');
+    state.network = await response.json();
+    const names = new Map(state.network.stations.map((station) => [station.name, station.id]));
+    state.origin = names.get('대곡') || state.network.stations[0]?.id;
+    state.destination = names.get('역삼') || state.network.stations.at(-1)?.id;
+    try {
+      const saved = JSON.parse(localStorage.getItem('yeoyu-route') || 'null');
+      if (saved && stationById.value.has(saved.origin) && stationById.value.has(saved.destination)) {
+        state.origin = saved.origin; state.destination = saved.destination;
+      }
+    } catch { /* ignore invalid saved routes */ }
+    await refreshCollector();
+    search();
+    refreshTimer = window.setInterval(() => {
+      if (document.visibilityState !== 'visible') return;
+      if (state.tripSession) { if (state.tripSession.latest?.status !== 'complete') updateTrip(); }
+      else if (state.hasSearched && new Date(state.deadline) > new Date()) search();
+    }, 15_000);
+    collectorTimer = window.setInterval(refreshCollector, 30_000);
+    document.addEventListener('visibilitychange', onVisibility);
+  } catch (error) { state.formError = error.message; }
+});
+onUnmounted(() => {
+  window.clearInterval(refreshTimer); window.clearInterval(collectorTimer); window.clearTimeout(toastTimer);
+  document.removeEventListener('visibilitychange', onVisibility);
+});
+</script>
+
+<template>
+  <SiteHeader />
+  <main>
+    <IntroBanner />
+    <div class="workspace">
+      <PlannerSidebar :network="state.network" :origin="state.origin" :destination="state.destination" :deadline="state.deadline"
+        :allow-transfer="state.allowTransfer" :safety-minutes="state.safetyMinutes" :max-transfers="state.maxTransfers"
+        :transfer-extra-minutes="state.transferExtraMinutes" :skip-trains="state.skipTrains" :transfer-overrides="state.transferOverrides"
+        :form-error="state.formError" @update:origin="setOrigin" @update:destination="setDestination" @update:deadline="setDeadline"
+        @update:allow-transfer="state.allowTransfer = $event; invalidate()" @update:safety-minutes="state.safetyMinutes = $event; invalidate()"
+        @update:max-transfers="state.maxTransfers = $event; invalidate()" @update:transfer-extra-minutes="state.transferExtraMinutes = $event; invalidate()"
+        @update:skip-trains="state.skipTrains = $event; invalidate()" @update:transfer-overrides="state.transferOverrides = $event; invalidate()"
+        @set-deadline="setDeadlineAfter" @quick-route="quickRoute" @search="search" @toast="notify" />
+      <div class="content-column">
+        <JourneyResults ref="resultsSection" :result="state.result" :routes="routes" :category="state.category" :selected-key="state.selectedKey"
+          :origin-name="originName" :destination-name="destinationName" :network="state.network" :busy="state.busy"
+          :update-note="state.updateNote" :trip-session="state.tripSession" :trip-error="state.tripError" @select-category="chooseCategory"
+          @select-trip="selectTrip" @refresh="refreshNow" @start-trip="startTrip" @stop-trip="stopTrip" @advance-trip="advanceTrip" />
+        <NetworkMap :network="state.network" :origin="state.origin" :destination="state.destination" :trip="selectedTrip" :selection="state.selection"
+          :observations="state.observations" @select-station="selectStation" @select-mode="setSelection" @reset-selection="resetSelection" />
+        <CollectorPanel :data="state.collectorData" :status="state.collectorStatus" :error="state.collectorError" :network="state.network" />
+      </div>
+    </div>
+    <SiteFooter @open-about="aboutDialog?.open()" />
+  </main>
+  <MethodDialog ref="aboutDialog" />
+  <ToastNotice :message="state.toast" />
+</template>

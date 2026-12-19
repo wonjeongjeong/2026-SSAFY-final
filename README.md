@@ -31,7 +31,7 @@
 | **Elasticsearch** | 바뀐 데이터만 색인해 역·지연 리포트를 한국어 형태소(nori)·초성으로 검색, 검색어 강조 | 노선도 역, `delay_stats` → 색인 `stations`, `delay_reports` | 브라우저 안 목록 검색 | 🔶 |
 | **Hadoop HDFS** | 날짜별 원본·가공·집계·리포트를 장기 보관하고 기간 추이 분석의 입력으로 제공 | PostgreSQL에서 오래된 날짜 → `/subway/...` Parquet | 로컬 `data/archive/<표>/date=…/*.parquet` (12/15) | 🔄 HDFS로 옮김 |
 | **RAG·Agent** | "내일 9시까지 역삼" 같은 문장 → 역·시각 해석 → 추천 API 호출 → 계산 기준·지연 통계를 근거로 설명 | 사용자 문장 → 추천 + 출처 있는 답 | 없음 | 🔶 |
-| **Django + Vue** | 저장된 결과를 REST API로 제공하고 웹 화면(노선도, 추천 결과, 리포트, AI 비서)에 표시 | DB·Redis·추천 엔진 → JSON, 화면 | 표준 라이브러리 HTTP 서버(`services/web/server.py`) + 순수 JS | 🔄 Django REST Framework + Vue 3 |
+| **Django + Vue** | 추천·실시간 JSON API와 웹 화면(노선도, 추천 결과, 리포트, AI 비서) 제공 | DB·Redis·추천 엔진 → JSON, 화면 | Django API가 계산, Vue 컴포넌트가 화면 상태·이벤트 관리 | 🔄 |
 | Redis (추가) | 열차별 최신 상태, TTL 180초 | Flink → 추천 API | 구현됨 | ✅ 유지 |
 
 ## 목차
@@ -692,7 +692,7 @@ PyFlink로 작성해 Python 규칙(`derive.py`)을 그대로 import한다. 전�
 
 ### 5.1 공통 규칙
 
-- Django REST Framework로 구현한다. 앱 단위: `network`, `recommendations`, `live`, `stats`, `stations`, `assistant`, `collector`. 🔄 기존 경로와 응답 본문은 그대로 유지해 화면 전환 중에도 깨지지 않게 한다.
+- 현재 Django JSON API는 기존 경로를 유지한다. `GET /api/health`, `/api/network`, `/api/collector`, `POST /api/recommendations`, `/api/trip/update`를 제공한다. 아직 Django REST Framework나 나머지 통계·검색·비서 API는 연결하지 않았다.
 - URL은 대상(명사), 동작은 HTTP 메서드. 응답은 `application/json; charset=utf-8`, `Cache-Control: no-store`.
 - 시각은 모두 **ISO 8601 + KST 오프셋** (`2026-12-18T08:13:00+09:00`).
 - ID: 역 `station_id`는 노선도 ID 문자열(`st0222` = 강남), 노선 `line_id`는 문자열(`2`, `SB`, `GTX-A`).
@@ -706,7 +706,7 @@ PyFlink로 작성해 Python 규칙(`derive.py`)을 그대로 import한다. 전�
 | 404 | 없는 경로·없는 리소스 | `{"error": {"code": "NOT_FOUND", "message": "요청한 API가 없습니다."}}` |
 | 503 | 검색엔진·AI API·DB 같은 구성요소 장애로 결과를 만들 수 없음 | `{"error": {"code": "UPSTREAM_UNAVAILABLE", "message": "…", "component": "search"}}` |
 
-> 현재 구현의 오류 본문은 `{"error": "메시지"}` 문자열이다. 🔶 Django 전환 때 DRF 예외 처리기에서 위 객체 형식으로 통일한다(화면 문구는 그대로).
+> 현재 구현의 오류 본문은 `{"error": "메시지"}` 문자열이다. 오류 형식 통일과 DRF 전환은 후속 작업이다(화면 문구는 그대로).
 
 **추천 API에서 실시간 연결이 끊긴 경우는 503이 아니다.** 시간표 기준 결과는 여전히 유효하므로 200으로 주고 `live.available=false`와 경고를 함께 보낸다.
 
@@ -958,8 +958,8 @@ PyFlink로 작성해 Python 규칙(`derive.py`)을 그대로 import한다. 전�
 | 1 | 지금 PostgreSQL 컨테이너(pgvector 이미지)를 compose로 옮기고 `CREATE EXTENSION vector` | A | 0 | 수집기·스트림이 그대로 쓰고 `--status` 정상 |
 | 2 | 수집기가 Kafka로 직접 전송 (DB→릴레이 제거), Kafka 장애 시 로컬 대기열 | A | 0 | 한 위치 행의 `event_id`가 Kafka → PostgreSQL → Redis에서 모두 확인 |
 | 3 | PyFlink 작업: 도착 판정·지연 계산 → PostgreSQL·Redis | A | 2 | 같은 날 재생 시 기존 `derive.py` 결과와 `delays` 일치율 보고(차이는 사유 표시). 그 뒤 Python 소비자·지연 처리 프로세스 종료 |
-| 4 | Django 프로젝트: 기존 API 6개를 DRF로 옮김(`planner.py` 등 재사용), 오류 형식 통일 | B | 1 | 같은 요청 20개에 기존 `server.py`와 응답 동일, 5.3 모든 400 사례 새 형식 |
-| 5 | Vue 3 + Vite로 화면 이전 (메인 입력·결과·노선도·상태 패널) | A | 4 | 1.6 시연 순서 1~5가 Vue 화면에서 동작 |
+| 4 | Django API: 기존 API 경로 연결 완료. DRF·오류 형식 통일·기존 응답 회귀 비교 남음 | B | 1 | 같은 요청에 기존 서버와 응답 비교, 5.3의 오류 형식 통일 |
+| 5 | Vue 3 + Vite 실행 기반과 화면 영역별 컴포넌트 연결 완료. 상호작용·화면 상태를 Vue로 이전 | A | 4 | 1.6 시연 순서 1~5와 갱신·선택 상태를 Vue 컴포넌트가 관리 |
 | 6 | Spark 일 배치: PostgreSQL → HDFS Parquet → `delay_stats` + 일 리포트 PDF, 오래된 위치 원본 정리 | B | 1 | F-08 수용 조건, 같은 날짜 재실행 시 행 수 동일 |
 | 7 | Airflow DAG: 평일 21:00 `export_to_hdfs → aggregate_stats → build_day_profiles → render_report → index_reports` | B | 6 | 하루 자동 실행 성공 + 4.6의 대조 숫자 기록 |
 | 8 | 추천이 `delay_stats`를 읽도록 전환 (스트림 API의 5분 집계 제거) | B | 6 | 같은 입력에서 추천 결과 동일, 응답 시간 단축 |
@@ -1100,8 +1100,8 @@ PyFlink로 작성해 Python 규칙(`derive.py`)을 그대로 import한다. 전�
 | `kafka_pipeline.py` (DB → Kafka 릴레이) | 위치 전송 | 삭제 🔄 | 수집기가 직접 전송 |
 | `stream_pipeline.py`, `stream_state.py`, 지연 처리 프로세스 | 도착·지연·Redis | `pipelines/streaming/flink/` 🔄 | PyFlink 작업 |
 | — | 일 배치 | `pipelines/batch/spark/`, `pipelines/batch/dags/` 🔶 | Spark 작업, Airflow DAG |
-| `services/web/*.py` | 추천 엔진, 경로 탐색, 표준 라이브러리 서버 | `services/api/` (Django) 🔄 | `planner.py`·`journey_search.py`·`transfers.py`·`network.py` 재사용, `server.py`만 교체 |
-| `services/web/public/` | 순수 HTML/JS 화면 | `services/frontend/` (Vue 3 + Vite) 🔄 | |
+| `services/web/*.py` | 추천 엔진, 경로 탐색, 구형 표준 라이브러리 서버 | `services/backend/` (Django) | 추천 로직 모듈은 재사용, `services/web/server.py`는 롤백용으로 유지 |
+| `services/web/public/` | 기존 HTML/CSS/JS 화면·동작 | `services/frontend/src/components/` (Vue 3 + Vite) | 화면·상호작용은 Vue. Python 계산 모듈은 Django에서 호출 |
 | — | RAG·Agent, 벡터 | `services/api/assistant/`, `ml/` 🔶 | |
 | `infra/kafka.compose.yml`, `*.service` | Kafka·Redis, systemd | `infra/docker-compose.yml` 🔄 | EC2 한 대의 전체 스택 (수집기는 systemd 유지) |
 | `sql/postgres/schema.sql` | 서비스 원본 스키마 | 그대로 + pgvector 표 🔶 | 옛 SQLite 스키마는 12/19 삭제 (git 기록에 남음) |
@@ -1115,8 +1115,14 @@ python collector.py --doctor      # 설정·키 유무 확인, 네트워크 요�
 python collector.py               # 평일 출퇴근 시간 수집
 python collector.py --status      # 저장 건수·매칭 상태
 
-# 웹 (Django 전환 전 프로토타입)
-python services/web/server.py     # http://127.0.0.1:5173
+# 웹 개발: 터미널 1 (Django API)
+python -m pip install -r services/backend/requirements.txt
+python services/backend/manage.py runserver 127.0.0.1:8000
+
+# 웹 개발: 터미널 2 (Vue 화면)
+cd services/frontend
+npm ci
+npm run dev                       # http://127.0.0.1:5173
 
 # 테스트
 python -m unittest discover -s tests -v

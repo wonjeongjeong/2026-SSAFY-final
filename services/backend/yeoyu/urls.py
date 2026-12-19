@@ -1,0 +1,12 @@
+from django.urls import path
+from api import views
+
+urlpatterns = [
+    path('', views.frontend, name='frontend'),
+    path('favicon.svg', views.favicon, name='favicon'),
+    path('api/health', views.health, name='health'),
+    path('api/network', views.network, name='network'),
+    path('api/collector', views.collector, name='collector'),
+    path('api/recommendations', views.recommendations, name='recommendations'),
+    path('api/trip/update', views.trip_update, name='trip-update'),
+]

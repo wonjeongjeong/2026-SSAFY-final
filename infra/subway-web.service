@@ -5,11 +5,13 @@ Wants=subway-stream-api.service
 [Service]
 User=ubuntu
 WorkingDirectory=/home/ubuntu/2026-SSAFY-final
+EnvironmentFile=/home/ubuntu/2026-SSAFY-final/config/django.env
 Environment=LIVE_SNAPSHOT_URL=http://127.0.0.1:8787/snapshot
 # The timetable cache is generated from EC2 PostgreSQL at service start. If
 # export fails, the helper preserves any existing cache and logs the failure.
 ExecStartPre=-/home/ubuntu/2026-SSAFY-final/.venv-kafka/bin/python -B /home/ubuntu/2026-SSAFY-final/scripts/sync_web_timetable.py --local
-ExecStart=/home/ubuntu/2026-SSAFY-final/.venv-kafka/bin/python -B services/web/server.py --port 5173
+ExecStartPre=/home/ubuntu/2026-SSAFY-final/.venv-kafka/bin/python services/backend/manage.py collectstatic --noinput
+ExecStart=/home/ubuntu/2026-SSAFY-final/.venv-kafka/bin/gunicorn --chdir services/backend --bind 127.0.0.1:5173 --workers 2 --timeout 60 yeoyu.wsgi:application
 Restart=on-failure
 RestartSec=10
 NoNewPrivileges=true

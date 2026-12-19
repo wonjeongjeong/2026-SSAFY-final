@@ -1,10 +1,6 @@
 # 여유 — 실제 시간표와 실시간 경로 초안
 
-```powershell
-python -B services/web/server.py --port 5173
-```
-
-접속: http://127.0.0.1:5173. `start_web.cmd`로도 실행합니다. Python 3.10 이상이며 외부 패키지는 필요하지 않습니다. 127.0.0.1에만 바인딩하며 종료는 실행 터미널의 Ctrl+C입니다.
+웹 앱은 Django API와 Vue 화면으로 옮겼습니다. 새 실행 방법은 [backend 안내](../backend/README.md)와 [frontend 안내](../frontend/README.md)를 보세요. 기존 `server.py`는 비교와 롤백을 위해 남겨 둔 이전 실행기입니다.
 
 ## 처음 실행하거나 시간표를 갱신할 때
 
@@ -52,4 +48,4 @@ python -B -m unittest discover -s tests -q
 
 가상 운행 데이터는 테스트 파일에만 있습니다. 실제 화면에는 예시 배차·예시 열차를 제공하지 않습니다.
 
-주요 모듈: `timetable_data.py`(정규화), `prediction.py`(실시간 보정), `journey_search.py`(여러 경로 및 역산), `transfers.py`(환승 정책), `live_data.py`/`live_gateway_remote.py`(실시간 조회), `public/journeys.js`(비교 화면).
+핵심 계산 모듈: `timetable_data.py`(정규화), `prediction.py`(실시간 보정), `journey_search.py`(여러 경로 및 역산), `transfers.py`(환승 정책), `live_data.py`/`live_gateway_remote.py`(실시간 조회). 새 화면은 `services/frontend/src/components/`의 Vue 컴포넌트에서 렌더링합니다. `public/app.js`, `public/journeys.js`, `public/live.js`는 이전 표준 라이브러리 서버를 위한 보존본입니다.

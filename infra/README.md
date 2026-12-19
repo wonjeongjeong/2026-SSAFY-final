@@ -9,6 +9,9 @@ EC2의 저장소에서 실행합니다. `DATABASE_URL`과 서울 API 키는 EC2 
 ```bash
 cd ~/2026-SSAFY-final
 git pull --ff-only origin main
+npm ci --prefix services/frontend
+npm run build --prefix services/frontend
+.venv-kafka/bin/pip install -r services/backend/requirements.txt
 docker compose -f infra/kafka.compose.yml up -d --wait
 .venv-kafka/bin/python scripts/sync_web_timetable.py --local
 sudo install -m 0644 infra/subway-stream-api.service /etc/systemd/system/subway-stream-api.service
@@ -17,6 +20,15 @@ sudo install -m 0644 infra/subway-kafka-publisher.service /etc/systemd/system/su
 sudo install -m 0644 infra/subway-web.service /etc/systemd/system/subway-web.service
 sudo systemctl daemon-reload
 ```
+
+최초 한 번은 운영 비밀 설정 파일을 만듭니다. 파일은 Git에 올라가지 않습니다.
+
+```bash
+umask 077
+printf 'DJANGO_SECRET_KEY=%s\nDJANGO_ALLOWED_HOSTS=3-37-51-10.sslip.io,127.0.0.1,localhost\nDJANGO_DEBUG=0\n' "$(openssl rand -hex 32)" > config/django.env
+```
+
+`subway-web.service`는 Django/Gunicorn을 127.0.0.1:5173에서 실행하고 Vue 정적 파일은 WhiteNoise로 제공합니다. Vue 소스가 바뀌면 `npm ci`와 `npm run build`를 먼저 실행한 뒤 서비스를 재시작합니다. Nginx 설정과 공개 주소는 그대로입니다.
 
 Kafka publisher가 아직 설정되지 않았다면 EC2 안에서 브로커와 최초 위치 커서를 초기화합니다.
 
