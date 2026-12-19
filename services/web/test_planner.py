@@ -71,6 +71,9 @@ class PlannerTests(unittest.TestCase):
         for p in r['routes']['fastest']+r['routes']['latest']: self.assert_boardable(p)
 
     def test_real_time_delay_changes_which_transfer_train_is_catchable(self):
+        # 3호선 경로(08:15)를 빼서 GTX-A 경로가 최적으로 남게 한다. 대안은 최적과 10분 이내만
+        # 보여 주므로(Search.ALT_*), 지연 뒤 08:27 GTX-A 경로가 3호선 경로 옆에선 빠진다.
+        self.runs=self.runs[:5]
         baseline=self.result()
         feed={'available':True,'arrivals':[{'subwayId':'1032','statnNm':'서울역','btrainNo':'1079','updnLine':'하행','bstatnNm':'서울역','barvlDt':1500,'recptnDt':self.now.isoformat()}]}
         r=self.result(feed)
