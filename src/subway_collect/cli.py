@@ -108,9 +108,11 @@ def main(argv=None):
                        help='코레일 공식 전동열차 시각표 XLSX를 고정 시간표로 적재 (--valid-from 필요)')
     modes.add_argument('--load-standard-timetable', metavar='XLSX',
                        help='전국도시철도운행정보 표준데이터 XLSX로 1~8호선 밖 노선 시간표 적재 (평일·휴일)')
+    modes.add_argument('--load-gtx-timetable', metavar='XLSX',
+                       help='GTX-A 공식 사이트 열차시간표 XLSX를 편으로 묶어 고정 시간표로 적재 (평일, --valid-from 기본 2026-11-01)')
     modes.add_argument('--rematch-delays', nargs='+', metavar='YYYY-MM-DD|all',
                        help='도착 규칙을 다시 적용하고 지연 재계산 (수집 시간 밖에). all = 모든 날짜')
-    parser.add_argument('--valid-from', metavar='YYYY-MM-DD', help='--load-timetable: 시각표 시행일 (제목의 "…부터")')
+    parser.add_argument('--valid-from', metavar='YYYY-MM-DD', help='--load-timetable·--load-gtx-timetable: 시각표 시행일 (제목의 "…부터")')
     parser.add_argument('--line', help='--load-timetable: 시트 이름에 노선이 없을 때 쓸 수집 노선 이름 (예: 수인분당선)')
     parser.add_argument('--day-type', choices=('평일', '휴일'), help='--load-timetable: 시트 이름에 평일/휴일이 없을 때')
     parser.add_argument('--config', type=Path)
@@ -151,6 +153,11 @@ def main(argv=None):
         if args.load_standard_timetable:
             from .standard_timetable import load_standard_timetable
             print(json.dumps(load_standard_timetable(store, args.load_standard_timetable), ensure_ascii=False, indent=1))
+            return 0
+        if args.load_gtx_timetable:
+            from .gtx_timetable import load_gtx_timetable
+            result = load_gtx_timetable(store, args.load_gtx_timetable, valid_from=args.valid_from or '2026-11-01')
+            print(json.dumps(result, ensure_ascii=False, indent=1))
             return 0
         if args.rematch_delays:
             from .derive import reclassify_arrivals
