@@ -22,7 +22,13 @@
 - 코드 수정·커밋·push는 Mac에서만. 서버는 `git pull` 후 서비스 재시작만. 서버에서 `git add`/`commit`/`apply` 금지.
 - `.env`, `.env.save`, 키, pem은 절대 커밋하지 않는다. `git add -A` 전에 `git status`로 확인한다.
 - 테스트: 로컬 PostgreSQL 필요. `DATABASE_URL=... SUBWAY_TEST_SCHEMA_PER_ROOT=1 python3 -m unittest discover -s tests`
-- 서비스 재시작: `sudo systemctl restart subway-collector subway-stream-consumer subway-stream-api subway-web`
+- 서비스 재시작: `sudo systemctl restart subway-collector subway-stream-api subway-web`
+  - `subway-stream-consumer`(옛 Python 소비자)는 12/19부터 꺼 둠(disabled). 실시간 처리는 Flink 컨테이너
+- 도커 묶음 (서버에서 `sudo docker compose -f <파일> ...`):
+  - `infra/kafka.compose.yml`: Kafka, Redis
+  - `infra/flink.compose.yml`: Flink 실시간 처리 (웹 화면 127.0.0.1:8081)
+  - `infra/airflow.compose.yml`: Airflow + Spark 일 배치 (웹 화면 127.0.0.1:8080)
+- Flink 되돌리기: `sudo docker compose -f infra/flink.compose.yml down && sudo systemctl enable --now subway-stream-consumer`
 - 지연 재계산: `/usr/bin/python3 collector.py --rematch-delays all` (몇 분)
 - 노선별 점검: `/usr/bin/python3 scripts/check_lines.py`
 
@@ -32,7 +38,7 @@
 - 하지 말 것 (반드시 사용자에게 먼저 묻기):
   - 인스턴스 유형 올리기, 새 인스턴스·볼륨·스냅샷 만들기, 디스크 늘리기
   - NAT 게이트웨이, 로드밸런서, RDS, 관리형 Kafka(MSK)·Elasticsearch(OpenSearch) 같은 유료 서비스 쓰기
-    (Kafka·Elasticsearch·Airflow·Spark는 이 서버 안 도커로만 돌린다)
+    (Kafka·Flink·Elasticsearch·Airflow·Spark는 이 서버 안 도커로만 돌린다)
   - AWS 리소스를 만들거나 바꾸는 명령 실행 (aws cli 포함)
 - 디스크: 100GB 중 사용량이 85%를 넘으면 경고하고, 오래된 Parquet·SQLite 원본 정리를 제안한다 (확인: `df -h /`)
 - 메모리: 도커 컨테이너를 추가할 때(Airflow, Spark, Elasticsearch 등)는 8GB 안에 들어가는지 먼저 계산해서 알린다 (확인: `free -h`)
@@ -56,11 +62,21 @@
       - 한계: 출발역에서 배차 간격의 절반보다 늦게 떠나면 지연이 작게 잡힘
   - 노선별로 기준일(valid_from)이 가장 최신인 시간표만 쓴다
 - 주요 코드: `src/subway_collect/derive.py`, `standard_timetable.py`, `stream_state.py`, `db.py`
+  - Flink 작업 `pipelines/streaming/flink/yeoyu_stream.py`: derive.py·stream_state.py를 가져다 쓰기만 한다 (규칙을 고치면 Flink에도 그대로 적용)
+  - 일 배치 `pipelines/batch/` (DAG `yeoyu_daily`, Spark `delay_stats`)
+- 팀원 영역 (건드리지 않는다): `services/web/`. 실시간 열차 데이터 형식(Redis `subway:live:v1:*`, `/snapshot`)은 유지한다
 
 ## 서버 구성 (결정됨)
 - 인스턴스는 올리지 않고 한 대에서 시간대별로 운영 (README 4.4)
 - Flink가 지금의 Python 처리를 대신하고, Spark는 21:00 배치 때만 띄운다. 컨테이너마다 mem_limit
-- 추정 메모리: 상시 약 5.9GB, 배치 때 약 7.1GB (7.6GB + 스왑 2GB)
+- 흐름 (12/19 현재): 수집기 → PostgreSQL → 릴레이(subway-kafka-publisher) → Kafka → Flink → PostgreSQL(arrivals·delays) + Redis → stream-api → 웹
+  - 교체 ① 완료(12/19): Flink가 Redis 실시간 열차 + arrivals·delays를 쓴다. 수집기·지연 처리 프로세스도 아직 같은 값을 쓴다(같은 ID라 중복 없음)
+  - 교체 ②(남음): 수집기의 도착 판정·지연 처리 프로세스 끄기 → Flink만. 그다음 수집기 → Kafka 직접 전송
+    - 주의: origin_pairing(9호선 등)은 DB의 위치 기록을 거슬러 읽는다. 직접 전송으로 바꾸면 이 기록을 Flink 상태에 둬야 한다
+- 메모리 실측 (서버): 평소 사용 약 2.9GB(Flink 포함, 데이터 들어오기 전), 쓸 수 있는 메모리 약 4.7GB
+  - Flink: 시작 직후 JM 210MB + TM 512MB. 실데이터 처리 땐 약 1.2–1.4GB 예상 (12/17 재생 때 Python 처리 최대 833MB)
+  - Airflow: 스케줄러 약 270MB (21:00 Spark 때 최대 약 1.5GB), 웹서버 약 460–650MB (꺼 둬도 배치는 돈다)
+  - 스왑 1.5–1.6GB 사용 중: 대부분 쉬는 프로세스(옛 Python 소비자 483MB, Airflow 웹서버). 주고받는 양은 거의 0
 
 ## 해결함 (12/17)
 - 역 별칭: 우이신설선 '4.19 민주묘지', 경강선 '세종왕릉' (b96993a)
@@ -75,17 +91,33 @@
 - 디스크 86% → 32%: 옛 SQLite 29GB 삭제 (PostgreSQL·Parquet와 날짜별 행 수 대조 후), CSV 내보내기 23GB 삭제
   - 자동 CSV 내보내기는 기본 꺼짐 (`export_enabled`, a42499b). 필요하면 `collector.py --export 날짜`
 
+## 해결함 (12/18–19)
+- Airflow + Spark 일 배치 (a362f94, c84635d): 평일 21:00 `delay_stats` = 노선·역·방향·요일·시간대별 7·30일 P50/P90/P95
+  - Spark 결과 = PostgreSQL percentile_cont (차이 10⁻¹³ 이하). 12/18 21:00 자동 실행 성공 (2분 13초, 115,511행)
+  - 지금 delay_stats는 12/17·12/18 이틀치뿐 → backfill 필요 (pipelines/batch/README.md)
+- 지연 처리 메모리 1.85GB(옛 5번)는 전체 재계산 때 값. 평소 279MB로 정상
+- Flink 실시간 처리 (7307094, a578f14): 서버 교체 ① 완료 (12/19)
+  - 12/17 실데이터 재생(위치 690,738건): 도착·지연 82,567건 모두 같음. 4건은 도착 품질 표시만 다름(아래 '지금 풀 문제' 5번), 지연 영향 없음
+  - Mac 시험: Kafka→Flink 결과가 기존 코드와 같음, 재시작해도 오프셋을 이어받음
+
 ## 지금 풀 문제
 1. 공항철도: 검암 출발 운행 제외 중, 나머지 약 5% 어긋남
 2. GTX-A: 시간표 없음 → 지연 계산 제외 (화면에 "지연 정보 없음")
 3. 표준데이터 적재 때 번호가 겹치는 운행을 건너뜀 (skipped_number_clash) → 건수 확인 후 재적재 여부 결정
-4. stream-api 30일 집계에서 shm 오류 (컨테이너 /dev/shm 64MB) → delay_stats 배치로 대체
-5. 지연 처리 프로세스 메모리 약 1.85GB → Airflow·Spark 올리기 전에 원인 확인
-6. (급하지 않음) 디스크 남은 정리: 옛 백업 1.8GB, vscode-server 옛 버전 약 2GB
+4. stream-api 30일 집계에서 shm 오류 → 추천이 `delay_stats`를 읽게 바꾸기 (services/web = 팀원 영역, 팀원에게 전달)
+5. `reclassify_arrivals`가 '나중에 수집된' 위치까지 봐서 first_seen을 event_observation으로 바꿈 (12/17 4건, 지연 영향 없음). Flink는 고침
+6. web 테스트 4개 실패 (`services/web/prediction.py` 180초 조건, 팀원 영역)
+7. (급하지 않음) 디스크 남은 정리: 옛 백업 1.8GB, vscode-server 옛 버전 약 2GB
+
+## 명세 대비 현황 (12/19 코드 대조)
+- 57개 중 완료 13 / 부분 25 / 미착수 19, Must 40개 중 13개 완료 (Flink 반영 전 기준)
+- 필수 스택 남은 것: Django REST, Vue 3, pgvector, HDFS, Elasticsearch. Kafka는 릴레이 경유(직접 전송 남음)
 
 ## 이후 일정
-- 12/18: Airflow + Spark 일일 배치 → `delay_stats` (P50/P90/P95). 먼저 지연 처리 메모리(5번) 확인
-- 12/21: 추천에 P90 "안정 출발" + 과거 날짜로 정시 도착률 재현
-- 12/22: (선택) Elasticsearch 역 검색, AI 에이전트
+- 12/18: Airflow + Spark 일일 배치 ✅
+- 12/19: Flink 교체 ① ✅
+- 12/21 (월): 06:30 이후 Flink 실데이터 확인(실시간 열차 화면, 도착·지연 일치, 메모리) → 교체 ②, Kafka 직접 전송
+  - 추천에 P90 "안정 출발" + 과거 날짜로 정시 도착률 재현 (추천 코드는 팀원과 조율)
+- 12/20–22: Django + Vue로 옮기기(팀원과 나눔), pgvector, (선택) Elasticsearch 역 검색·HDFS·AI 에이전트
 - 12/23: 문서, 발표 자료, 리허설
 - 12/24: 발표, 이후 서버 다운그레이드 또는 삭제
