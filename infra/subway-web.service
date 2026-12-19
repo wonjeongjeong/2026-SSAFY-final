@@ -1,10 +1,14 @@
 [Unit]
 Description=Subway internal route recommendation web
-After=network-online.target subway-stream-api.service
+After=network-online.target docker.service subway-stream-api.service
+Wants=subway-stream-api.service
 [Service]
 User=ubuntu
 WorkingDirectory=/home/ubuntu/2026-SSAFY-final
 Environment=LIVE_SNAPSHOT_URL=http://127.0.0.1:8787/snapshot
+# The timetable cache is generated from EC2 PostgreSQL at service start. If
+# export fails, the helper preserves any existing cache and logs the failure.
+ExecStartPre=-/home/ubuntu/2026-SSAFY-final/.venv-kafka/bin/python -B /home/ubuntu/2026-SSAFY-final/scripts/sync_web_timetable.py --local
 ExecStart=/home/ubuntu/2026-SSAFY-final/.venv-kafka/bin/python -B services/web/server.py --port 5173
 Restart=on-failure
 RestartSec=10

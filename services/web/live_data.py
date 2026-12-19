@@ -19,7 +19,12 @@ def live_snapshot():
             return _cached
         ssh=str(Path(os.environ.get('WINDIR','C:/Windows'))/'System32/OpenSSH/ssh.exe') if os.name=='nt' else 'ssh'
         try:
+            # The EC2 web service and stream API run on the same host. Use the
+            # private loopback endpoint by default there; local Windows dev can
+            # still use the configured SSH alias when no URL is supplied.
             endpoint=os.environ.get('LIVE_SNAPSHOT_URL')
+            if not endpoint and os.name!='nt':
+                endpoint='http://127.0.0.1:8787/snapshot'
             if endpoint:
                 with urlopen(endpoint,timeout=3) as response:
                     _cached=json.load(response)

@@ -1,7 +1,45 @@
-# 개발 환경 구현 위치
+# EC2 운영 구성
 
-현 수집기는 Python 표준 라이브러리와 로컬 SQLite로 실행합니다. 데이터를 즉시 모으는 데 Docker가 필요하지 않습니다.
+운영 경로는 `브라우저 → EC2 Nginx(HTTPS) → EC2 subway-web(127.0.0.1:5173)`입니다. Nginx는 프록시이며 화면과 API 계산은 EC2의 `subway-web.service`가 담당합니다. 웹 앱은 `127.0.0.1:8787/snapshot`에서 같은 EC2의 실시간 스냅샷을 읽고, PostgreSQL의 최근 수집 상태를 직접 읽습니다. EC2 웹 프로세스가 SSH로 EC2 자신이나 팀원 노트북에 접속할 필요가 없습니다.
 
-`kafka.compose.yml`은 단일 Kafka 4.1.1 브로커의 로컬 개발 환경입니다. 볼륨을 유지하고 호스트의 127.0.0.1:9092만 공개합니다. `subway-kafka-publisher.service`는 EC2에서 팀 브로커로 위치를 전송할 때 사용할 systemd 템플릿입니다. [실행·검증·배포 방법](../pipelines/streaming/README.md)을 먼저 확인하세요.
+## 배포 반영
 
-Flink, Redis, HDFS, Spark, Airflow, PostgreSQL, FastAPI, Grafana는 후속 범위입니다. 버전·메모리 예산과 스트리밍/배치 계약을 정한 뒤 추가합니다.
+EC2의 저장소에서 실행합니다. `DATABASE_URL`과 서울 API 키는 EC2 저장소의 `.env`에만 두세요.
+
+```bash
+cd ~/2026-SSAFY-final
+git pull --ff-only origin main
+docker compose -f infra/kafka.compose.yml up -d --wait
+.venv-kafka/bin/python scripts/sync_web_timetable.py --local
+sudo install -m 0644 infra/subway-stream-api.service /etc/systemd/system/subway-stream-api.service
+sudo install -m 0644 infra/subway-stream-consumer.service /etc/systemd/system/subway-stream-consumer.service
+sudo install -m 0644 infra/subway-kafka-publisher.service /etc/systemd/system/subway-kafka-publisher.service
+sudo install -m 0644 infra/subway-web.service /etc/systemd/system/subway-web.service
+sudo systemctl daemon-reload
+```
+
+Kafka publisher가 아직 설정되지 않았다면 EC2 안에서 브로커와 최초 위치 커서를 초기화합니다.
+
+```bash
+printf 'KAFKA_BOOTSTRAP_SERVERS=localhost:9092\n' > config/kafka-publisher.env
+.venv-kafka/bin/python kafka_pipeline.py init --bootstrap-servers localhost:9092
+.venv-kafka/bin/python kafka_pipeline.py publish --bootstrap-servers localhost:9092 --start latest --once
+sudo systemctl enable --now subway-collector subway-kafka-publisher subway-stream-consumer subway-stream-api subway-web
+```
+
+시간표 내보내기는 EC2 PostgreSQL을 읽어 비밀정보가 없는 압축 캐시를 생성합니다. 웹 서비스도 시작할 때 같은 동기화를 시도합니다. 수집 데이터는 PostgreSQL에 유지됩니다. Kafka·Redis Docker 컨테이너도 EC2에서 실행해야 EC2 수집기에서 실시간 스트림 경로가 이어집니다. 팀원 노트북의 `localhost` 서비스는 EC2에서 접근할 수 없습니다.
+
+Kafka publisher가 PostgreSQL의 새 위치를 EC2 내부 Kafka에 전달하고, stream consumer가 Redis 상태를 갱신합니다. 그 뒤 stream API가 8787에서 실시간 지연 스냅샷을 제공합니다. Docker stack은 EC2에서 실행해야 합니다. 팀원 노트북에서 실행하면 EC2의 `localhost:9092`나 `localhost:6379`와는 별개입니다. [스트리밍 배포 절차](../pipelines/streaming/README.md)를 참고하세요.
+
+Nginx는 그대로 둡니다. 외부에 공개하는 포트는 80/443만 유지하고 5173, 8787, 5432, 6379, 9092는 loopback/내부에서만 접근하게 하세요. 배포 후 아래 응답을 각각 확인합니다.
+
+```bash
+curl -fsS http://127.0.0.1:8787/snapshot
+curl -fsS http://127.0.0.1:5173/api/health
+curl -fsS http://127.0.0.1:5173/api/collector
+sudo systemctl status subway-collector subway-stream-consumer subway-stream-api subway-web nginx --no-pager
+```
+
+`/api/health`는 웹 프로세스 상태, `/api/collector`는 PostgreSQL 수집 이력, `/snapshot`은 현재 Redis 실시간 위치·지연 스냅샷을 확인합니다. 수집 시간 밖에는 `/snapshot`이 `available:false`일 수 있으며 이는 SSH 연결 오류와 다릅니다.
+
+`kafka.compose.yml`은 Kafka·Redis를 loopback에만 공개합니다. Flink, HDFS, Spark, Airflow, Grafana는 이 운영 경로에 필요하지 않습니다.
