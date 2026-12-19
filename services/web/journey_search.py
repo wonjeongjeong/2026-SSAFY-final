@@ -38,14 +38,19 @@ def map_path(line,a,b):
     return list(reversed(path))
 
 
+@lru_cache(maxsize=None)
+def station_key(station):
+    """역 ID → 비교용 역 이름. 경로마다 정규식을 다시 돌리지 않도록 한 번만 계산한다 (추천 1회 약 700만 번 호출)."""
+    return normalized(STATIONS[station]['name']) if station in STATIONS else station
+
+
 def leg(run,start,end):
     a,b=run['stops'][start],run['stops'][end]
     return {'line_id':run['line'],'trip_id':run['id'],'direction':run['direction'],
         'origin':a['station'],'destination':b['station'],
         '_run':run,'_start':start,'_end':end,
         # 노선이 달라 역 ID가 다른 같은 역(예: GTX-A 서울역, 4호선 서울역)도 잡도록 이름으로 비교한다.
-        '_stations':tuple(normalized(STATIONS[s['station']]['name']) if s['station'] in STATIONS else s['station']
-                          for s in run['stops'][start:end+1]),
+        '_stations':tuple(station_key(s['station']) for s in run['stops'][start:end+1]),
         'board_ts':a['departure'],'arrive_ts':b['arrival']}
 
 

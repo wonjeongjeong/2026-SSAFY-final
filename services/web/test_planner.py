@@ -113,6 +113,21 @@ class PlannerTests(unittest.TestCase):
         self.runs=[]
         r=self.result();self.assertEqual(r['status'],'no_data');self.assertIsNone(r['earliest'])
 
+    def test_deadline_days_ahead_searches_only_near_the_deadline(self):
+        # 5일 앞 목표도 추천한다. 탐색은 목표 4시간 전부터라 '지금'과 상관없이 같은 열차를 고른다.
+        self.now=DAY-timedelta(days=5)
+        r=self.result()
+        self.assertEqual(r['status'],'ok')
+        self.assertEqual(r['latest']['board_ts'],at('07:24'))
+        self.assertEqual(r['earliest']['route_key'],'3|2')
+        # 목표 4시간 전보다 이른 열차는 후보가 아니다 (08:40 목표 → 04:40 이후만)
+        self.runs=[run('GTX-A','X0',[('대곡','04:00'),('서울역','04:12')])]
+        self.assertEqual(self.result(destination=IDS['서울역'],max_transfers=0)['status'],'no_data')
+
+    def test_deadline_beyond_seven_days_is_rejected(self):
+        self.now=DAY-timedelta(days=8)
+        with self.assertRaises(ValueError): self.result()
+
     def test_disallow_transfers_and_invalid_input(self):
         self.assertIsNone(self.result(allow_transfer=False)['earliest'])
         for changes in ({'origin':'missing'},{'destination':IDS['대곡']},{'skip_trains':3},{'max_transfers':True},{'allow_transfer':'yes'},{'deadline':'invalid'},{'transfer_overrides':{'bad':5}}):

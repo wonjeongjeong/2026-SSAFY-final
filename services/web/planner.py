@@ -9,6 +9,9 @@ from transfers import TransferPolicy
 from journey_search import Search
 from live_data import live_snapshot
 
+LIMIT_DAYS=7                  # 목표 도착 시각은 지금부터 7일 이내
+WINDOW=timedelta(hours=4)     # 목표 시각에서 거슬러 볼 열차 범위. 가장 긴 경로(소요산→신창 약 3시간 반)보다 길게
+
 
 def timestamp(value):
     dt=datetime.fromisoformat(value)
@@ -30,7 +33,9 @@ def recommend(payload,now=None,runs=None,feed=None):
     if origin==destination: raise ValueError('출발역과 도착역을 다르게 선택해 주세요.')
     try: deadline=timestamp(payload.get('deadline',''))
     except (ValueError,TypeError): raise ValueError('목표 도착 시각을 확인해 주세요.') from None
-    if not now<deadline<=now+timedelta(days=2): raise ValueError('목표 도착 시각은 현재 이후 48시간 이내로 설정해 주세요.')
+    if not now<deadline<=now+timedelta(days=LIMIT_DAYS): raise ValueError(f'목표 도착 시각은 현재 이후 {LIMIT_DAYS}일 이내로 설정해 주세요.')
+    # 탐색 시작 = 현재와 '목표 WINDOW 전' 중 늦은 쪽. 먼 날짜도 그 시각 근처 열차만 본다 (가까우면 지금과 같다).
+    start=max(now,deadline-WINDOW)
     safety=integer(payload.get('safety_minutes',5),0,30,'도착 여유')
     extra=integer(payload.get('transfer_extra_minutes',2),0,20,'환승 추가 여유')
     boarding=integer(payload.get('boarding_seconds',30),0,120,'승차 여유(초)')
@@ -49,18 +54,18 @@ def recommend(payload,now=None,runs=None,feed=None):
         overrides[key]=integer(value,0,3600,'환승 이동시간(초)')
     quality=[]
     if runs is None:
-        runs=[];day=now.date()-timedelta(days=1 if now.hour<6 else 0)
+        runs=[];day=start.date()-timedelta(days=1 if start.hour<6 else 0)
         while day<=deadline.date():
             values,meta=base_runs(day.isoformat());runs.extend(values);quality.append({'date':day.isoformat(),**meta})
             day+=timedelta(days=1)
     if feed is None: feed=live_snapshot()
     # A query gets one immutable real-time snapshot, so its routes are comparable.
-    relevant=[r for r in runs if r['stops'][-1]['arrival']>=now.timestamp() and r['stops'][0]['departure']<=max(deadline,now+timedelta(hours=4)).timestamp()]
+    relevant=[r for r in runs if r['stops'][-1]['arrival']>=start.timestamp() and r['stops'][0]['departure']<=max(deadline,start+WINDOW).timestamp()]
     predicted,stats=apply_live(relevant,feed,now)
     policy=TransferPolicy(extra*60,overrides,boarding)
-    forward=Search(predicted,policy,now.timestamp(),(now+timedelta(hours=4)).timestamp(),maximum,skip)
+    forward=Search(predicted,policy,start.timestamp(),(start+WINDOW).timestamp(),maximum,skip)
     earliest=forward.search(origin,destination)
-    reverse=Search(predicted,policy,now.timestamp(),deadline.timestamp(),maximum,skip)
+    reverse=Search(predicted,policy,start.timestamp(),deadline.timestamp(),maximum,skip)
     latest=reverse.search(origin,destination,backwards=True)
     safe=reverse.search(origin,destination,backwards=True,safety_seconds=safety*60) if safety else latest
     for result in earliest+latest+safe:
