@@ -97,11 +97,13 @@ class Search:
         values.append(label);values.sort(key=lambda x:x['time'],reverse=backwards)
         del values[3:]
 
-    def search(self,origin,destination,backwards=False,safety_seconds=0):
+    def search(self,origin,destination,backwards=False,safety_seconds=0,
+               initial_line=None,initial_direction=None):
         start=destination if backwards else origin
         target=origin if backwards else destination
-        seed={'station':start,'line':None,'time':self.deadline-safety_seconds if backwards else self.now,
-              'legs':[],'signature':'','direction':None}
+        seed={'station':start,'time':self.deadline-safety_seconds if backwards else self.now,
+              'legs':[],'signature':'','direction':initial_direction if not backwards else None,
+              'line':initial_line if not backwards else None}
         previous={(start,None):[seed]};results=[]
         for boarding in range(self.max_transfers+1):
             following=defaultdict(list)
@@ -198,7 +200,8 @@ class Search:
                 delay_seconds=b['delay_seconds'],
                 basis='live_projection' if run.get('live_anchors') else b['basis'],
                 board_basis=a['basis'],arrival_basis=b['basis'],source=run['source'],
-                observed_at=a.get('observed_at') or b.get('observed_at'))
+                observed_at=a.get('observed_at') or b.get('observed_at'),
+                service_date=run['service_date'],start_index=segment['_start'],end_index=segment['_end'])
             stations=[stops[0]['station']]
             for a,b in zip(stops,stops[1:]): stations.extend(map_path(segment['line_id'],a['station'],b['station'])[1:])
             clean.update(stations=stations,stop_stations=[s['station'] for s in stops])

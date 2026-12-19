@@ -1,5 +1,5 @@
 import {initCollector,renderObservedTrains} from './live.js';
-import {createJourneyUI} from './journeys.js?v=live-v2';
+import {createJourneyUI} from './journeys.js?v=live-trip-v1';
 const $ = (selector) => document.querySelector(selector);
 const $$ = (selector) => [...document.querySelectorAll(selector)];
 const esc = (value) => String(value).replace(/[&<>"']/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));

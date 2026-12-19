@@ -11,6 +11,7 @@ from urllib.parse import urlsplit
 from network import NETWORK
 from planner import KST,recommend
 from remote_snapshot import snapshot
+from trip_tracking import update_trip
 
 PUBLIC = Path(__file__).parent/'public'
 
@@ -43,7 +44,8 @@ class Handler(SimpleHTTPRequestHandler):
         return super().do_GET()
 
     def do_POST(self):
-        if urlsplit(self.path).path!='/api/recommendations':
+        path=urlsplit(self.path).path
+        if path not in {'/api/recommendations','/api/trip/update'}:
             return self.send_json({'error':'요청한 API가 없습니다.'},404)
         try:
             size=int(self.headers.get('Content-Length','0'))
@@ -52,7 +54,7 @@ class Handler(SimpleHTTPRequestHandler):
             payload=json.loads(self.rfile.read(size))
             if not isinstance(payload,dict):
                 raise ValueError('입력 형식을 확인해 주세요.')
-            result=recommend(payload)
+            result=update_trip(payload) if path=='/api/trip/update' else recommend(payload)
         except (ValueError,TypeError,OverflowError) as error:
             message=str(error) if isinstance(error,ValueError) and not isinstance(error,json.JSONDecodeError) else '입력 형식을 확인해 주세요.'
             return self.send_json({'error':message},400)
