@@ -237,4 +237,28 @@ def make_network():
                 notice='지도는 공식 노선 연결입니다. 경로는 실제 시간표와 안전하게 매칭한 실시간 정보로 계산하며, 환승 여유와 혼잡 대기 가정은 별도로 표시합니다.')
 
 
-NETWORK=make_network()
+def apply_official_map(network,path=Path(__file__).with_name('metro_map.json')):
+    """서울특별시 공식 노선도에서 뽑은 좌표(metro_map.json)로 그림만 바꾼다.
+
+    역 목록·연결·운행 패턴(경로 탐색에 쓰는 정보)은 그대로 두고, 역 위치·이름 위치·선 모양만 덮어쓴다.
+    """
+    if not path.exists():
+        return network
+    official=json.loads(path.read_text(encoding='utf-8'))
+    for station in network['stations']:
+        o=official['stations'].get(station['id'])
+        if o:
+            station.update(x=o['x'],y=o['y'],points=o['points'],label=o['label'],dots=o.get('dots',[]))
+    shapes={}
+    for edge in official['edges']:
+        shapes[(edge['line_id'],edge['origin'],edge['destination'])]=edge['points']
+        shapes[(edge['line_id'],edge['destination'],edge['origin'])]=edge['points'][::-1]
+    for edge in network['edges']:
+        edge['points']=shapes.get((edge['line_id'],edge['origin'],edge['destination']),edge['points'])
+    for line in network['lines']:
+        line['paths']=[e['points'] for e in official['edges'] if e['line_id']==line['id']]
+    network['map']=dict(width=official['width'],height=official['height'],credit=official['credit'],source=official['source'])
+    return network
+
+
+NETWORK=apply_official_map(make_network())

@@ -8,6 +8,7 @@ const fmtDate = (value) => new Intl.DateTimeFormat('ko-KR',{timeZone:'Asia/Seoul
 const localInput = (date) => new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Seoul',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hour12:false}).format(date).replace(' ','T');
 const state = {network:null, stations:new Map(), edges:new Map(), origin:null, destination:null, selection:'origin', result:null, selectedTrip:null, selectedKind:'recommended', focusLine:null, zoom:1, center:{x:1550,y:1050}, request:0, hasSearched:false};
 let toastTimer, popupTimer, recalcTimer;
+const EXPRESS_LINES=new Set(['GTX-A']); // 광역급행: 가운데 흰 점선으로 다른 노선과 구별
 function lineName(id){return state.network.lines.find(l=>l.id===id)?.name||id;}
 function lineLabel(id){return id.match(/^\d+$/)?id:lineName(id);}
 
@@ -86,10 +87,10 @@ function focusLine(id){
 
 function renderMap(){
   const svg=$('#subway-map');
-  svg.innerHTML=`<title id="svg-title">수도권 지하철 19개 노선 전체 노선도</title><desc id="svg-desc">노선 번호를 누르면 해당 노선 전체를 확대합니다. 역을 선택하면 출발역이나 도착역으로 지정됩니다.</desc><g id="base-lines">${state.network.lines.map(line=>line.paths.map(path=>`<polyline class="base-line" data-line="${line.id}" stroke="${line.color}" points="${path.map(p=>p.join(',')).join(' ')}"/>`).join('')).join('')}</g><g id="route-lines"></g><g id="station-layer"></g><g id="train-layer"></g>`;
+  svg.innerHTML=`<title id="svg-title">수도권 지하철 19개 노선 전체 노선도</title><desc id="svg-desc">노선 번호를 누르면 해당 노선 전체를 확대합니다. 역을 선택하면 출발역이나 도착역으로 지정됩니다.</desc><g id="base-lines">${state.network.lines.map(line=>line.paths.map(path=>`<polyline class="base-line" data-line="${line.id}" stroke="${line.color}" points="${path.map(p=>p.join(',')).join(' ')}"/>${EXPRESS_LINES.has(line.id)?`<polyline class="base-line express-center" data-line="${line.id}" stroke="#fff" points="${path.map(p=>p.join(',')).join(' ')}"/>`:''}`).join('')).join('')}</g><g id="route-lines"></g><g id="station-layer"></g><g id="train-layer"></g>`;
   $('#line-filters').innerHTML='<button type="button" data-line="" aria-pressed="true" class="all-lines">전체</button>'+state.network.lines.map(line=>`<button type="button" data-line="${line.id}" aria-pressed="false" aria-label="${line.name} 전체 보기" title="${line.name} · ${line.station_count}개 역" style="--line-color:${line.color}">${esc(lineLabel(line.id))}</button>`).join('');
   $$('#line-filters button').forEach(button=>button.onclick=()=>focusLine(button.dataset.line||null));
-  $('#network-summary').textContent=`${state.network.lines.length}개 노선 · ${state.network.stations.length}개 역 · 지선 포함`;
+  $('#network-summary').textContent=`${state.network.lines.length}개 노선 · ${state.network.stations.length}개 역 · 지선 포함${state.network.map.credit?` · ${state.network.map.credit}`:''}`;
   renderStations();
   svg.addEventListener('click',e=>{const station=e.target.closest('[data-station]');if(station&&!svg.classList.contains('just-dragged'))pickStation(state.selection,station.dataset.station,true);});
   svg.addEventListener('keydown',e=>{const station=e.target.closest('[data-station]');if(station&&['Enter',' '].includes(e.key)){e.preventDefault();pickStation(state.selection,station.dataset.station,true);}});
@@ -115,6 +116,8 @@ function convexHull(points){
 }
 
 function labelPosition(s,shape){
+  // 공식 노선도 좌표: 이름 위치를 그대로 쓴다 (역 중심 기준)
+  if(s.label)return {x:s.label.dx,y:s.label.dy,anchor:s.label.anchor,rotate:'',size:s.label.size};
   const p=s.label_position||'E';
   const b=shape?.box||{left:0,right:0,top:0,bottom:0};
   let x=p.includes('W')?b.left-15:p.includes('E')?b.right+15:(b.left+b.right)/2;
@@ -131,7 +134,7 @@ function renderStations(){
     const shape=stationShape(s);const label=labelPosition(s,shape);const transfer=s.lines.length>1;const color=transfer?'#66776a':state.network.lines.find(l=>l.id===s.lines[0]).color;
     const nameLabel=s.name.length>7?`<tspan x="${label.x}">${esc(s.name.slice(0,5))}</tspan><tspan x="${label.x}" dy="16">${esc(s.name.slice(5))}</tspan>`:esc(s.name);
     const muted=state.focusLine&&!s.lines.includes(state.focusLine);
-    return `<g class="station ${transfer?'is-transfer':''} ${shape?'is-capsule':''} ${selected?'is-selected':''} ${routeSet.has(s.id)?'on-route':''} ${muted?'line-muted':''}" data-station="${s.id}" transform="translate(${s.x} ${s.y})" role="button" tabindex="0" aria-label="${esc(s.name)}, ${s.lines.map(lineName).join('·')}${selected?`, ${selected}역`:''}">${shape?['station-hit station-hit-capsule','capsule-outer','capsule-inner'].map(c=>`<${shape.closed?'polygon':'polyline'} class="${c}" points="${shape.points}"/>`).join(''):`<circle class="station-hit" r="16"/><circle class="station-circle" r="${transfer?8:5}" stroke="${color}"/>${transfer?'<circle class="inner-circle" r="4"/>':''}`}<text x="${label.x}" y="${label.y}" text-anchor="${label.anchor}" transform="${label.rotate}">${nameLabel}</text>${selected?`<g class="station-badge" transform="translate(-29 -65)"><rect width="58" height="30" rx="8"/><path d="M24 30l5 7 5-7" fill="#19313b"/><text x="29" y="21" text-anchor="middle">${selected}</text></g>`:''}</g>`;
+    return `<g class="station ${transfer?'is-transfer':''} ${shape?'is-capsule':''} ${selected?'is-selected':''} ${routeSet.has(s.id)?'on-route':''} ${muted?'line-muted':''}" data-station="${s.id}" transform="translate(${s.x} ${s.y})" role="button" tabindex="0" aria-label="${esc(s.name)}, ${s.lines.map(lineName).join('·')}${selected?`, ${selected}역`:''}">${shape?['station-hit station-hit-capsule','capsule-outer','capsule-inner'].map(c=>`<${shape.closed?'polygon':'polyline'} class="${c}" points="${shape.points}"/>`).join('')+(s.dots||[]).map(([x,y,l])=>`<circle class="capsule-dot" cx="${(x-s.x).toFixed(1)}" cy="${(y-s.y).toFixed(1)}" r="5.8" fill="${state.network.lines.find(n=>n.id===l)?.color||'#66776a'}"/>`).join(''):`<circle class="station-hit" r="16"/><circle class="station-circle" r="${transfer?8:5}" stroke="${color}"/>${transfer?'<circle class="inner-circle" r="4"/>':''}`}<text x="${label.x}" y="${label.y}" text-anchor="${label.anchor}" transform="${label.rotate}"${label.size?` style="font-size:${label.size}px"`:''}>${nameLabel}</text>${selected?`<g class="station-badge" transform="translate(-29 -65)"><rect width="58" height="30" rx="8"/><path d="M24 30l5 7 5-7" fill="#19313b"/><text x="29" y="21" text-anchor="middle">${selected}</text></g>`:''}</g>`;
   }).join('');
 }
 
