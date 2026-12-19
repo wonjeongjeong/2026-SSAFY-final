@@ -110,6 +110,22 @@ class StreamTests(Fixture):
         self.processor.process(self.event(30,'1'))
         self.assertEqual(snapshot(self.cache,self.current)['delays'],[])
 
+    def test_history_reads_latest_30_day_delay_stats(self):
+        """과거 지연은 Spark 배치(delay_stats)의 최신 30일 값을 읽는다 (DB에서 30일치를 다시 묶지 않는다)."""
+        rows = [('2026-11-09', 30, 'MON', 7, 50.0), ('2026-11-10', 30, 'TUE', 8, 90.0),
+                ('2026-11-10', 30, 'WEEKDAY', 8, 80.0), ('2026-11-10', 7, 'TUE', 8, 10.0)]
+        with self.store.db:
+            for day, window, dow, hour, mean in rows:
+                self.store.db.execute(
+                    'INSERT INTO delay_stats (stat_date,window_days,line,station_name,direction,dow,hour,'
+                    'mean_seconds,p50_seconds,p90_seconds,p95_seconds,samples) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)',
+                    (day, window, '2호선', '강남', '1', dow, hour, mean, mean, mean+60, mean+90, 5))
+        history = snapshot(self.cache, self.current, self.store)['historical_delays']
+        self.assertEqual(len(history), 1)
+        self.assertEqual({k: history[0][k] for k in ('line', 'station_name', 'direction', 'dow', 'hour', 'delay_seconds', 'samples')},
+                         dict(line='2호선', station_name='강남', direction='1', dow='TUE', hour='08', delay_seconds=90.0, samples=5))
+        self.assertEqual(history[0]['p90_seconds'], 150.0)
+
     def test_redis_failure_prevents_kafka_commit(self):
         message = Mock()
         message.error.return_value = None

@@ -24,10 +24,12 @@ class DelayStatsJobTests(unittest.TestCase):
         self.assertIn("match_status = 'matched_observation_interval'", query)
         self.assertIn('BETWEEN -120 AND 1200', query)
 
-    def test_direction_rule_matches_stream_api_history(self):
-        # 추천 코드가 스트림 API 30일 평균 대신 delay_stats를 읽어도 같은 방향 키로 찾도록 같은 규칙을 쓴다.
+    def test_stream_api_history_reads_this_job_output(self):
+        # 스트림 API는 30일 지연을 직접 묶지 않고 이 작업의 결과(delay_stats, 30일)를 읽는다.
+        # 방향 키는 이 작업의 DIRECTION 규칙 하나뿐이라 추천 코드가 같은 키로 찾는다.
         source = (Path(__file__).resolve().parents[1] / 'src' / 'subway_collect' / 'stream_state.py').read_text()
-        self.assertIn(delay_stats.DIRECTION.replace(' ', ''), source.replace(' ', ''))
+        self.assertIn('FROM delay_stats WHERE window_days=30', source)
+        self.assertNotIn('FROM delays d', source)
 
 
 if __name__ == '__main__':

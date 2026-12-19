@@ -6,7 +6,6 @@ import logging
 from pathlib import Path
 import threading
 import time
-from datetime import timedelta
 
 from .config import Config, now, source_time
 from .derive import DelayMatcher, arrival_quality
@@ -93,22 +92,16 @@ def snapshot(cache, current=None, store=None):
     history=[]
     if store is not None:
         try:
-            since=(current.replace(hour=0,minute=0,second=0,microsecond=0)-timedelta(days=30)).date().isoformat()
+            # 과거 지연 패턴은 Spark 일 배치(delay_stats, 평일 21:00)가 계산해 둔 최근 30일 값을 읽는다.
+            # 전에는 여기서 30일치 delays를 직접 묶었는데, PostgreSQL 병렬 쿼리가 컨테이너 공유 메모리(64MB)를
+            # 넘겨 DiskFull 오류가 났다. 같은 조건(방향·-120~1200초·표본 2개 이상)으로 계산된 값이라 결과 형식은 같다.
             cursor=store.db.execute(
-                "SELECT d.line,d.station_name,COALESCE(t.direction,NULLIF(s.direction,'*'),a.direction) AS direction,"
-                "d.dow,to_char(d.scheduled_at,'HH24') AS hour,"
-                "avg(d.delay_seconds) AS delay_seconds,count(*) AS samples "
-                "FROM delays d "
-                "LEFT JOIN timetable t ON t.event_id=d.timetable_event_id "
-                "LEFT JOIN static_timetable s ON s.event_id=d.timetable_event_id "
-            "LEFT JOIN arrivals a ON a.event_id=d.arrival_id "
-                "WHERE d.date_kst>=? AND d.scheduled_at IS NOT NULL "
-                "AND d.match_status='matched_observation_interval' "
-                "AND d.delay_seconds BETWEEN -120 AND 1200 "
-                "AND COALESCE(t.direction,NULLIF(s.direction,'*'),a.direction) IS NOT NULL "
-                "GROUP BY d.line,d.station_name,d.dow,hour,COALESCE(t.direction,NULLIF(s.direction,'*'),a.direction)", (since,))
+                "SELECT line,station_name,direction,dow,lpad(hour::text,2,'0') AS hour,"
+                "mean_seconds AS delay_seconds,samples,p50_seconds,p90_seconds "
+                "FROM delay_stats WHERE window_days=30 AND dow<>'WEEKDAY' "
+                "AND stat_date=(SELECT max(stat_date) FROM delay_stats WHERE window_days=30)")
             columns=[column[0] for column in cursor.description]
-            history=[dict(zip(columns,row)) for row in cursor if row[6]>=2]
+            history=[dict(zip(columns,row)) for row in cursor]
         except Exception:
             logging.exception('Historical delay aggregation failed')
     return dict(available=bool(entries), source='kafka_redis', fetched_at=current.isoformat(),
@@ -122,8 +115,8 @@ HISTORY_REFRESH_SECONDS = 300
 
 
 def serve(cache, port, store):
-    # 30일 과거 지연 집계는 수십 초 걸릴 수 있다. 요청이 기다리지 않도록 뒤에서 5분마다 새로 계산하고,
-    # 요청에는 직전 결과를 바로 준다. (전에는 5분마다 한 요청이 집계가 끝날 때까지 기다렸다.)
+    # 과거 지연(delay_stats)은 뒤에서 5분마다 다시 읽고, 요청에는 직전 결과를 바로 준다.
+    # 배치가 새 날짜를 쓰면 다음 갱신 때 따라간다.
     history_cache={'values':[]}
 
     def refresh_history():
