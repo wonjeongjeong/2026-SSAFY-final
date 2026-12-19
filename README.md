@@ -1104,7 +1104,7 @@ PyFlink로 작성해 Python 규칙(`derive.py`)을 그대로 import한다. 전�
 | `services/web/public/` | 순수 HTML/JS 화면 | `services/frontend/` (Vue 3 + Vite) 🔄 | |
 | — | RAG·Agent, 벡터 | `services/api/assistant/`, `ml/` 🔶 | |
 | `infra/kafka.compose.yml`, `*.service` | Kafka·Redis, systemd | `infra/docker-compose.yml` 🔄 | EC2 한 대의 전체 스택 (수집기는 systemd 유지) |
-| `sql/postgres/schema.sql` | 서비스 원본 스키마 | 그대로 + pgvector 표 🔶 | `sql/schema.sql`(SQLite)은 이전 기록 |
+| `sql/postgres/schema.sql` | 서비스 원본 스키마 | 그대로 + pgvector 표 🔶 | 옛 SQLite 스키마는 12/19 삭제 (git 기록에 남음) |
 | `data/archive/` | 로컬 Parquet 보관 | HDFS `/subway/` 🔄 | |
 
 ### 8.2 지금 실행하는 방법

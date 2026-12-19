@@ -1,5 +1,5 @@
 -- 서울 지하철 출발 시각 추천 · PostgreSQL 16 스키마 (2026-12-15)
--- SQLite(sql/schema.sql)와 같은 테이블·컬럼 이름을 유지하고, 자료형만 정확히 바꾼다.
+-- 옛 SQLite 스키마와 같은 테이블·컬럼 이름을 유지하고, 자료형만 정확히 바꿨다 (SQLite는 2026-12-17 정리).
 --   시각 TEXT → TIMESTAMPTZ, 운행일 TEXT → DATE, 원문 TEXT → JSONB, REAL → DOUBLE PRECISION
 --   SQLite rowid → id BIGINT IDENTITY (Kafka 릴레이·지연 처리가 "어디까지 읽었나"를 기억하는 순번)
 -- 시간표 시각(arrival_time 등)은 '24:10:00'처럼 자정을 넘는 운행 표기가 있어 TIME이 아닌 TEXT로 둔다.

@@ -1,6 +1,6 @@
 # 현재 저장 계약
 
-모든 시간은 `+09:00` KST입니다. 미확보 값은 SQL NULL입니다. 수집 시각과 원천 시각은 서로 다릅니다. SQLite 원본 스키마는 `sql/schema.sql`입니다.
+모든 시간은 `+09:00` KST입니다. 미확보 값은 SQL NULL입니다. 수집 시각과 원천 시각은 서로 다릅니다. 원본 스키마는 `sql/postgres/schema.sql`입니다 (PostgreSQL 16).
 
 2026-11-16 변경: 실시간 위치·도착정보는 19개 노선으로 확장했습니다. `positions`에 `express_code`·`train_type`, `arrival_samples`에 `train_type`·`eta_seconds`를 추가했습니다. 기존 DB는 컬럼만 추가하며 기존 행은 자동 재작성하지 않습니다. 아래의 1~8호선 제한 설명은 이전 계약이며 현재 범위·해석은 [실시간 수집 범위 확장](realtime-coverage.md)을 우선합니다. 시간표 매칭 범위는 여전히 1~8호선입니다.
 
