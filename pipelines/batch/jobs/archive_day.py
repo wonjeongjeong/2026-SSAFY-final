@@ -5,6 +5,10 @@ Airflow DAG(yeoyu_daily)가 평일 21:00 delay_stats 다음에 실행한다. 직
 
 - 저장 위치: <archive>/<표>/date=YYYY-MM-DD/<표>.parquet  (운행일 기준, 11/12~12/08 기존 보관본과 같은 구조)
   <archive>는 YEOYU_ARCHIVE 환경 변수, 없으면 저장소의 data/archive.
+- 대상: 수집·처리 결과(positions, arrival_samples, arrivals, delays: date_kst)와, 나중에 다시 계산할 때 필요한
+  시간표·통계(timetable·kric_timetable: fetched_date, delay_stats: stat_date).
+  static_timetable(표준데이터 시간표)은 날짜별 표가 아니라서 <archive>/static_timetable/static_timetable.parquet에 통째로 쓴다.
+- 보관한 파일은 upload_s3.py가 S3에 올린다 (DAG의 다음 단계).
 - 다시 실행해도 결과가 같다: 임시 파일에 다 쓴 뒤 이름을 바꿔 그 날짜 파일을 통째로 덮어쓴다 (중복 없음).
   중간에 실패하면 이전 파일이 그대로 남는다.
 - DB에 그날 행이 없으면 아무것도 쓰지 않는다. DB에서 지운 옛 날짜의 기존 보관본을 0행으로 덮어쓰지 않기 위해서다.
@@ -17,7 +21,12 @@ import json
 import os
 from pathlib import Path
 
-TABLES = ('positions', 'arrival_samples', 'arrivals', 'delays')
+# 표 → 날짜 열 (None = 날짜별이 아니라 통째로 한 파일)
+TABLES = {
+    'positions': 'date_kst', 'arrival_samples': 'date_kst', 'arrivals': 'date_kst', 'delays': 'date_kst',
+    'timetable': 'fetched_date', 'kric_timetable': 'fetched_date', 'delay_stats': 'stat_date',
+    'static_timetable': None,
+}
 BATCH_ROWS = 50_000          # 위치 기록은 payload_json이 커서 한 번에 다 읽지 않고 나눠 쓴다
 DEFAULT_ROOT = Path(__file__).resolve().parents[3] / 'data' / 'archive'
 
@@ -48,20 +57,21 @@ def columns(conn, table):
         return cur.fetchall()
 
 
-def archive_table(conn, root, table, day):
-    """한 표의 하루치를 보관한다. 쓴 행 수를 돌려준다 (DB에 없으면 0, 파일은 건드리지 않음)."""
+def archive_table(conn, root, table, day, column='date_kst'):
+    """한 표의 하루치(column=None이면 표 전체)를 보관한다. 쓴 행 수를 돌려준다 (DB에 없으면 0, 파일은 건드리지 않음)."""
     import pyarrow as pa
     import pyarrow.parquet as pq
 
     cols = columns(conn, table)
     schema = pa.schema([(name, arrow_type(pa, kind)) for name, kind in cols])
     text = [arrow_type(pa, kind) == pa.string() for _, kind in cols]
+    where, params = (f'WHERE {column} = %s', (day,)) if column else ('', ())
     with conn.cursor() as cur:
-        cur.execute(f'SELECT count(*) FROM {table} WHERE date_kst = %s', (day,))
+        cur.execute(f'SELECT count(*) FROM {table} {where}', params)
         expected = cur.fetchone()[0]
     if expected == 0:
         return 0
-    folder = Path(root) / table / f'date={day.isoformat()}'
+    folder = Path(root) / table / (f'date={day.isoformat()}' if column else '')
     folder.mkdir(parents=True, exist_ok=True)
     final, temp = folder / f'{table}.parquet', folder / f'.{table}.parquet.tmp'
     order = ', '.join(name for name, _ in cols[:1])
@@ -70,7 +80,7 @@ def archive_table(conn, root, table, day):
         with pq.ParquetWriter(temp, schema, compression='zstd') as writer, \
                 conn.cursor(name=f'archive_{table}') as cur:          # 서버 쪽 커서: 나눠서 받는다
             cur.itersize = BATCH_ROWS
-            cur.execute(f'SELECT * FROM {table} WHERE date_kst = %s ORDER BY {order}', (day,))
+            cur.execute(f'SELECT * FROM {table} {where} ORDER BY {order}', params)
             while True:
                 rows = cur.fetchmany(BATCH_ROWS)
                 if not rows:
@@ -92,7 +102,10 @@ def archive_table(conn, root, table, day):
 def archive_day(conn, root, day, tables=TABLES):
     with conn.cursor() as cur:
         cur.execute("SET TIME ZONE 'Asia/Seoul'")    # 시각을 기존 보관본처럼 한국 시간(+09:00)으로 쓴다
-    return {table: archive_table(conn, root, table, day) for table in tables}
+        # 서버 쪽 커서는 기본으로 '첫 행을 빨리' 주는 계획을 골라, 날짜 색인 대신 표 전체를 기본 키 순서로 훑는다
+        # (arrival_samples 하루에 30분 이상, 12/19). 전체를 빨리 읽는 계획 = 날짜 색인 + 정렬로 바꾼다.
+        cur.execute('SET cursor_tuple_fraction = 1')
+    return {table: archive_table(conn, root, table, day, TABLES.get(table, 'date_kst')) for table in tables}
 
 
 def main():

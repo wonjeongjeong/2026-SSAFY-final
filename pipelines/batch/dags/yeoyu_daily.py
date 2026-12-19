@@ -2,8 +2,9 @@
 
 1. wait_for_delays: 그날 도착이 모두 지연 계산까지 끝났는지 확인 (끝날 때까지 5분마다 다시 봄)
 2. delay_stats: Spark로 최근 7일·30일 지연 통계 → PostgreSQL delay_stats
-3. archive: 그날의 positions·arrival_samples·arrivals·delays → Parquet (data/archive/<표>/date=YYYY-MM-DD/)
+3. archive: 그날의 위치·도착·지연·시간표·통계 → Parquet (data/archive/<표>/date=YYYY-MM-DD/)
    delay_stats가 실패해도 보관은 돈다 (trigger_rule=all_done). 다시 돌리면 그 날짜 파일을 덮어쓴다.
+4. upload_s3: 그날 보관한 파일을 S3(YEOYU_S3_BUCKET)에 올린다. 같은 파일(sha256)은 건너뛴다.
 
 stat_date(집계 기준일)는 DAG가 실행되는 날(KST)이다. Airflow의 논리 날짜(logical date)는 구간의 시작이라
 하루 앞(직전 평일)으로 보이므로, 기준일은 구간의 끝(data_interval_end)으로 정한다.
@@ -47,7 +48,7 @@ def delays_ready(stat_date):
 
 with DAG(
     dag_id='yeoyu_daily',
-    description='지연 통계(delay_stats) + Parquet 보관 일 배치',
+    description='지연 통계(delay_stats) + Parquet 보관 + S3 업로드 일 배치',
     schedule='0 21 * * 1-5',
     start_date=pendulum.datetime(2026, 11, 11, tz='Asia/Seoul'),   # 첫 구간의 끝 = 11/12 21:00 (수집 첫 평일)
     catchup=False,
@@ -74,4 +75,9 @@ with DAG(
         trigger_rule=TriggerRule.ALL_DONE,
         execution_timeout=pendulum.duration(minutes=30),
     )
-    wait_for_delays >> delay_stats >> archive
+    upload_s3 = BashOperator(
+        task_id='upload_s3',
+        bash_command=f'python {ROOT}/pipelines/batch/jobs/upload_s3.py --date {STAT_DATE}',
+        execution_timeout=pendulum.duration(minutes=30),
+    )
+    wait_for_delays >> delay_stats >> archive >> upload_s3
