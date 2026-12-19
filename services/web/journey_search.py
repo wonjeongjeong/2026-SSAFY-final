@@ -56,7 +56,7 @@ def signature(legs):
 class Search:
     # 최적 경로 외 대안은 "비슷한 경우"에만 보여준다.
     ALT_MIN_SECONDS=10*60   # 최적보다 이만큼까지는 늦어도 대안으로 인정
-    ALT_RATIO=0.25          # 최적 소요시간의 이 비율까지 허용 (위 값과 비교해 큰 쪽)
+    ALT_RATIO=0.1          # 최적 소요시간의 이 비율까지 허용 (위 값과 비교해 큰 쪽)
     ALT_MAX=3               # 최적 외 대안 최대 개수
 
     def __init__(self,runs,policy,now,deadline,max_transfers=3,skip=0):
