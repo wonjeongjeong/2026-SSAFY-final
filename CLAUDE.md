@@ -17,7 +17,9 @@
   - 조회: `sudo docker exec -i subway-postgres psql -U subway -d subway -c "..."`
 - 서버 python: 수집기 `/usr/bin/python3`, Kafka·스크립트 `.venv-kafka/bin/python`
 - 수집 시간: 평일 06:30–09:30, 17:30–20:30 (이 시간엔 서버 재시작·재계산 금지)
-- 공개 주소: `https://3-37-51-10.sslip.io` (nginx → 웹 127.0.0.1:5173). Netlify·임시 터널은 쓰지 않는다
+- 공개 주소: `https://3-37-51-10.sslip.io` (nginx → Django(gunicorn) + Vue 127.0.0.1:5173). Netlify·임시 터널은 쓰지 않는다
+- 보관: 서버 `data/archive/`(Parquet) + S3 `yeoyu-archive-2026`(서울, 비공개, EC2 IAM 역할 `subway-collector-ssm`의 인라인 정책 `yeoyu-s3`, 접근 키 없음)
+- Mac 도구: Vue 빌드용 node·npm은 `.venv-web/bin` (git 제외), 테스트 python은 pyarrow·psycopg2가 있는 환경
 
 ## 규칙
 - 코드 수정·커밋·push는 Mac에서만. 서버는 `git pull` 후 서비스 재시작만. 서버에서 `git add`/`commit`/`apply` 금지.
@@ -31,28 +33,45 @@
   - `infra/airflow.compose.yml`: Airflow + Spark 일 배치 (웹 화면 127.0.0.1:8080)
 - nginx: 설정 원본 `infra/nginx/yeoyu.conf`, 서버 실제 파일 `/etc/nginx/sites-available/yeoyu`(복사본, certbot이 443·리디렉트 추가)
   - 인증서 Let's Encrypt, 2027-03-19까지, certbot.timer로 자동 갱신 (dry-run 성공). 보안 그룹 80·443 열림 (12/19)
-  - 웹 코드 반영: 서버 `git pull` 후 `sudo systemctl restart subway-web` (Netlify 재배포 불필요)
+- 웹 코드 반영 (12/19부터 Django + Vue): 서버 `git pull` →
+  Vue(`services/frontend`)가 바뀌었으면 `npm ci --prefix services/frontend && npm run build --prefix services/frontend` →
+  `sudo systemctl restart subway-web` (재시작 때 collectstatic·웹 시간표 갱신이 자동으로 돈다)
+  - `infra/subway-web.service`가 바뀌면 먼저 `sudo install -m 0644 infra/subway-web.service /etc/systemd/system/subway-web.service && sudo systemctl daemon-reload`
+    (이걸 빠뜨리면 옛 설정으로 뜬다. 12/19에 한 번 겪음). Django 비밀 설정은 서버 `config/django.env`(git 제외)
+  - 웹 테스트: `cd services/web && python -m unittest discover -p "test_*.py"` (12/19 기준 원래 실패 5개, 아래 '지금 풀 문제')
 - Flink 되돌리기: `sudo docker compose -f infra/flink.compose.yml down && sudo systemctl enable --now subway-stream-consumer`
 - 지연 재계산: `/usr/bin/python3 collector.py --rematch-delays all` (몇 분). 날짜를 여러 개 줄 수도 있다
 - GTX-A 시간표 적재: Mac에서 `scp data/GTX-A_시간표.xlsx subway-collector:~/2026-SSAFY-final/data/` → 서버 `/usr/bin/python3 collector.py --load-gtx-timetable data/GTX-A_시간표.xlsx` (같은 파일은 다시 넣어도 그대로, 새 시간표는 `--valid-from 새날짜`)
 - 서버 `git pull`이 `__pycache__` 때문에 거부되면: `git checkout -- src/__pycache__ src/subway_collect/__pycache__` 후 다시 (1a29692에서 git 추적 제외, 한 번만)
 - 노선별 점검: `/usr/bin/python3 scripts/check_lines.py`
+- 보관·S3 (Airflow 컨테이너 안에서, 수집 시간 밖에):
+  - 지난 날짜 보관: `sudo docker exec yeoyu-batch-airflow-scheduler-1 python /opt/yeoyu/pipelines/batch/jobs/archive_day.py --date 날짜...` (DB에 없는 날은 0으로 건너뛰고 기존 파일 유지)
+  - S3 올리기: `... python /opt/yeoyu/pipelines/batch/jobs/upload_s3.py --date 날짜` 또는 `--all` (같은 파일은 sha256으로 건너뜀)
+  - `docker compose ... up -d`는 Airflow 컨테이너를 다시 만들어 돌던 보관 작업을 끊는다. 작업이 끝난 뒤에 한다
+  - 화면에서 돌던 `docker exec` 작업은 Ctrl+C만으로 안 멈출 수 있다 → `sudo docker exec yeoyu-batch-airflow-scheduler-1 pkill -f archive_day.py`
 
 ## 비용 (AWS 무료 플랜 크레딧, 12/15 기준 남은 금액 US$118.37)
-- 지금 쓰는 것: EC2 m7i-flex.large (약 $0.12/시간), EBS gp3 100GB, 탄력적 IP
-  → 합쳐서 하루 약 $3.3. 발표일(12/24)까지 약 $30 예상.
+- 지금 쓰는 것: EC2 m7i-flex.large (약 $0.12/시간), EBS gp3 100GB, 탄력적 IP, S3 약 3.3GB(12/19)
+  → 합쳐서 하루 약 $3.3. 발표일(12/24)까지 약 $30 예상. S3는 $0.025/GB·월이라 월 약 $0.1 (같은 리전 EC2→S3 전송 무료)
 - 하지 말 것 (반드시 사용자에게 먼저 묻기):
   - 인스턴스 유형 올리기, 새 인스턴스·볼륨·스냅샷 만들기, 디스크 늘리기
   - NAT 게이트웨이, 로드밸런서, RDS, 관리형 Kafka(MSK)·Elasticsearch(OpenSearch) 같은 유료 서비스 쓰기
     (Kafka·Flink·Elasticsearch·Airflow·Spark는 이 서버 안 도커로만 돌린다)
   - AWS 리소스를 만들거나 바꾸는 명령 실행 (aws cli 포함)
-- 디스크: 100GB 중 사용량이 85%를 넘으면 경고하고, 오래된 Parquet·SQLite 원본 정리를 제안한다 (확인: `df -h /`)
+- 디스크: 100GB 중 사용량이 85%를 넘으면 경고하고 정리를 제안한다 (확인: `df -h /`, 12/19 43%)
+  - Parquet은 S3에 같은 사본이 있다. DB 위치 기록은 지우면 그날 지연 재계산(origin_pairing)이 안 된다
 - 메모리: 도커 컨테이너를 추가할 때(Airflow, Spark, Elasticsearch 등)는 8GB 안에 들어가는지 먼저 계산해서 알린다 (확인: `free -h`)
 - 발표 후(12/24 이후): t3.micro로 내리거나 인스턴스 삭제. 인스턴스를 지우면 탄력적 IP도 해제해야 요금이 안 나간다.
+  - 비교(12/19 조사): t3.micro + 디스크 유지 + S3 월 약 $22 / 인스턴스·디스크 삭제 + S3만 월 약 $0.1
 - 남은 크레딧은 Claude가 볼 수 없다. 사용자가 AWS 콘솔 → 결제 및 비용 관리 → 크레딧에서 확인한다.
 
 ## 데이터 구조
-- positions(15초 위치, 최근 5일만 DB, 이전은 `data/archive/*.parquet`) → arrivals(도착 이벤트) → delays(도착 − 시간표)
+- positions(15초 위치) → arrivals(도착 이벤트) → delays(도착 − 시간표). delays는 도착 1건마다 1행(짝 못 지은 것도 이유와 함께) → 두 수가 같으면 그날 처리 완료
+- 보관 (12/19 확인): DB의 positions·arrival_samples는 **12/09부터 계속 쌓이고 자동 삭제가 없다**(하루 약 0.9GB). 11/12~12/08은 Parquet에만 있다
+  - 평일 21:00 `archive`가 그날 8개 표를 `data/archive/<표>/date=YYYY-MM-DD/<표>.parquet`로 쓰고, `upload_s3`가 S3 `archive/<같은 경로>`로 올린다
+  - 표: positions·arrival_samples·arrivals·delays(date_kst), timetable·kric_timetable(fetched_date), delay_stats(stat_date), static_timetable(표 전체 한 파일)
+  - 12/19 대조: DB 138묶음 = 파일 행 수, 서버 176파일 = S3 176파일(3.25GB, 이름·크기 같음)
+  - 옛 보관본 11/24~26 arrival_samples가 하루 170만~310만 행(평소 56만)으로 중복 의심. 지연 통계는 delays를 써서 영향 없음
 - 도착 규칙: 위치 API의 recptnDt = 이벤트 시각.
   - 이미 보던 열차의 '도착'은 그 시각 그대로 사용 (event_observation)
   - 같은 날 4시간 안에 처음 본 열차가 이미 '도착'이면 제외 (first_seen)
@@ -73,13 +92,21 @@
   - 노선별로 기준일(valid_from)이 가장 최신인 시간표만 쓴다
 - 주요 코드: `src/subway_collect/derive.py`, `standard_timetable.py`, `stream_state.py`, `db.py`
   - Flink 작업 `pipelines/streaming/flink/yeoyu_stream.py`: derive.py·stream_state.py를 가져다 쓰기만 한다 (규칙을 고치면 Flink에도 그대로 적용)
-  - 일 배치 `pipelines/batch/` (DAG `yeoyu_daily`, Spark `delay_stats`)
-- 팀원 영역 (건드리지 않는다): `services/web/`. 실시간 열차 데이터 형식(Redis `subway:live:v1:*`, `/snapshot`)은 유지한다
+  - 일 배치 `pipelines/batch/` (DAG `yeoyu_daily`: wait_for_delays → delay_stats(Spark) → archive → upload_s3)
+  - stream-api(`stream_state.py`)의 과거 지연은 `delay_stats` 최신 30일 값을 읽는다 (12/19, 전엔 5분마다 직접 집계 → DiskFull)
+- 웹 (12/19 팀원이 Django + Vue로 옮김, 124ff03):
+  - `services/backend/`: Django API (`/api/network`, `/api/recommendations`, `/api/collector`, `/api/trip/update`). DRF는 안 씀(JsonResponse)
+  - `services/frontend/`: Vue 3 화면. 빌드 결과는 `services/backend/static-src/`(git 제외). CSS·favicon은 `services/web/public/`을 가져다 씀
+  - `services/web/`: 추천 계산 모듈(planner·journey_search·prediction·transfers·timetable_data), 노선도 `metro_map.json`(서울시 공식 노선도 배치)
+    - 추천: 목표 도착 시각은 지금~7일(`LIMIT_DAYS`), 목표 4시간 전부터 역산(`WINDOW`). 화면 입력칸도 같은 범위
+    - 웹 시간표는 **평일만** 내보낸다(`sync_web_timetable.py`). 주말·공휴일 추천은 안 됨 → 평일 출퇴근 서비스라 그대로 두기로 함(12/19)
+- 웹은 팀원과 같이 고친다. 고치기 전에 `git fetch`로 팀원 커밋을 먼저 받는다. 실시간 열차 데이터 형식(Redis `subway:live:v1:*`, `/snapshot`)은 유지한다
 
 ## 서버 구성 (결정됨)
 - 인스턴스는 올리지 않고 한 대에서 시간대별로 운영 (README 4.4)
 - Flink가 지금의 Python 처리를 대신하고, Spark는 21:00 배치 때만 띄운다. 컨테이너마다 mem_limit
-- 흐름 (12/19 현재): 수집기 → PostgreSQL → 릴레이(subway-kafka-publisher) → Kafka → Flink → PostgreSQL(arrivals·delays) + Redis → stream-api → 웹(5173) → nginx(HTTPS) → 사용자
+- 흐름 (12/19 현재): 수집기 → PostgreSQL → 릴레이(subway-kafka-publisher) → Kafka → Flink → PostgreSQL(arrivals·delays) + Redis → stream-api → Django+Vue(5173) → nginx(HTTPS) → 사용자
+  - 일 배치: PostgreSQL → Spark(delay_stats) → Parquet(data/archive) → S3. HDFS는 쓰지 않는다(서버 한 대라 분산·복제 이득 없이 메모리만 듦, 12/19 결정)
   - 교체 ① 완료(12/19): Flink가 Redis 실시간 열차 + arrivals·delays를 쓴다. 수집기·지연 처리 프로세스도 아직 같은 값을 쓴다(같은 ID라 중복 없음)
   - 교체 ②(남음): 수집기의 도착 판정·지연 처리 프로세스 끄기 → Flink만. 그다음 수집기 → Kafka 직접 전송
     - 주의: origin_pairing(9호선 등)은 DB의 위치 기록을 거슬러 읽는다. 직접 전송으로 바꾸면 이 기록을 Flink 상태에 둬야 한다
@@ -87,6 +114,7 @@
   - Flink: 시작 직후 JM 210MB + TM 512MB. 실데이터 처리 땐 약 1.2–1.4GB 예상 (12/17 재생 때 Python 처리 최대 833MB)
   - Airflow: 스케줄러 약 270MB (21:00 Spark 때 최대 약 1.5GB), 웹서버 약 460–650MB (꺼 둬도 배치는 돈다)
   - 스왑 1.5–1.6GB 사용 중: 대부분 쉬는 프로세스(옛 Python 소비자 483MB, Airflow 웹서버). 주고받는 양은 거의 0
+  - 웹(12/19 Django): gunicorn 일꾼 2개 × 약 450MB ≈ 0.9GB (옛 server.py 420MB). 이때 쓸 수 있는 메모리 4.9GB. 빠듯하면 `--workers 1`
 
 ## 해결함 (12/17)
 - 역 별칭: 우이신설선 '4.19 민주묘지', 경강선 '세종왕릉' (b96993a)
@@ -113,29 +141,50 @@
 - GTX-A 시간표 없음(옛 2번) → GTX-A 공식 시간표 적재 + origin_pairing (c8b67aa, 서버 적재·12/09~18 재계산 완료)
   - 짝지은 도착 0 → 하루 약 380건(53%). 중간역은 거의 전부, 지연 중앙값 +6~22초, 5분 넘게 어긋남 1.4~3.1% (12/15~18)
 - 저장소 정리 (1a29692): git에 올라간 __pycache__ 제외, 옛 SQLite 스키마·이전 스크립트 삭제
-  - 남은 후보(팀원 확인 후): Windows 실행 파일(*.cmd, scripts/*.ps1, start_web.cmd 제외), docs/4-week-service-plan.md·operations.md
-
 - 공개 주소 (b8744ff): Netlify 크레딧 소진(배포마다 차감, 터널 주소가 바뀔 때마다 재배포)으로 옛 터널을 가리켜 502·530
   → 서버 nginx + sslip.io + Let's Encrypt HTTPS로 고정 주소. 비용 추가 없음
+
+## 해결함 (12/19 저녁)
+- 노선도 (92e4c62): 서울시 공식 노선도 배치대로 다시 그림. 2호선 원, 45° 단위 직선, 환승역 흰 캡슐 + 호선 색 원, GTX-A 흰 점선. 역 566·구간 681
+- 옛 Python 소비자(`subway-stream-consumer`): 이미 꺼져 있음 확인. 수집기는 끄면 안 됨
+- DiskFull (a7585a2): stream-api가 5분마다 30일 지연을 직접 집계하다 PostgreSQL 병렬 쿼리가 `/dev/shm` 64MB를 넘김(3일간 4번)
+  → `delay_stats` 최신 30일 값을 읽음. 서버 반영 후 오류 0건, 쿼리 32ms. 최근 지연은 Flink 실시간 값이 따로 반영
+- Parquet 자동 보관 (ca4bd82) + S3 업로드·보관 대상 확대 (a277db5): 서버 반영, 11/12~12/18 보관·S3 업로드 완료(위 '데이터 구조')
+  - 보관 읽기가 하루 30분+ 걸리던 문제: 서버 쪽 커서가 표 전체를 기본 키 순서로 훑음 → `SET cursor_tuple_fraction = 1`로 날짜 색인 사용
+- Django + Vue 이전 (팀원 124ff03·df60104): 서버 반영 확인(gunicorn, 화면·API 200, 노선도 그대로, 오류 로그 없음)
+- 추천 (02f967d): 48시간 제한 → 7일, 목표 4시간 전부터 탐색, 역 이름 비교 캐시
+  - 느린 원인은 범위가 아니라 경로마다 역 이름 정규식을 다시 돌린 것(추천 1회 약 700만 번). 결과 같음, Mac 10초 → 3~4.6초 (서버는 15초 → 5~6초 예상)
+- 저장소 정리 (f6d712f): 안 쓰는 파일 18개 삭제 — 옛 웹 서버 `server.py`·옛 화면 JS·index.html, netlify.toml, korail-board.json,
+  Windows 수집 실행 파일 7개, 옛 문서 4개(4-week-service-plan·operations·live-route-draft·proposal-text). 필요하면 git 기록(02f967d)에서 되살림
+  - 도착 시각 입력칸: 지금~7일만 고를 수 있게(min·max + 검색 전 확인)
 
 ## 지금 풀 문제
 1. 공항철도: 검암 출발 운행 제외 중, 나머지 약 5% 어긋남
 2. 표준데이터 적재 때 번호가 겹치는 운행을 건너뜀 (skipped_number_clash) → 건수 확인 후 재적재 여부 결정
-3. stream-api 30일 집계에서 shm 오류 → 추천이 `delay_stats`를 읽게 바꾸기 (services/web = 팀원 영역, 팀원에게 전달)
+3. 서버 반영 확인 (12/19 push, 서버 반영은 사용자·팀원이 함): `02f967d`·`f6d712f`
+   - `git pull` → Vue 빌드 → `restart subway-web` 했는지, 달력에서 지난 날짜가 막히는지, 7일 뒤 추천, 서버 추천 시간(목표 5~6초)
 4. `reclassify_arrivals`가 '나중에 수집된' 위치까지 봐서 first_seen을 event_observation으로 바꿈 (12/17 4건, 지연 영향 없음). Flink는 고침
-5. web 테스트 4개 실패 (`services/web/prediction.py` 180초 조건, 팀원 영역)
-6. (급하지 않음) 디스크 남은 정리: 옛 백업 1.8GB, vscode-server 옛 버전 약 2GB
+5. web 테스트 5개 실패 (팀원에게 전달함): prediction 4개(`services/web/prediction.py` 180초 조건과 테스트 기대값 다름), `test_remote_snapshot` 1개(7c8eb72부터)
+6. `services/web/live_gateway_remote.py`(Mac 개발용 SSH 조회)에 30일 지연 직접 집계 쿼리가 남음 → `delay_stats` 읽기로 (팀원에게 전달함)
+7. 추천이 아직 몇 초 걸림(서버 5~6초 예상). 더 줄이려면 `journey_search.py`의 `leg()`·`revisits()` 반복 계산을 줄인다 (12/19 프로파일)
+8. 발표 후 결정: DB 위치 기록 자동 삭제(S3 업로드가 끝난 N일 전 날짜만, 지우면 그날 재계산 불가)
+9. (급하지 않음) 디스크 남은 정리: 옛 백업 1.8GB, vscode-server 옛 버전 약 2GB. Mac `.venv-web`(461MB)은 Vue 빌드가 끝나면 지워도 됨
 
 ## 명세 대비 현황 (12/19 코드 대조)
-- 57개 중 완료 13 / 부분 25 / 미착수 19, Must 40개 중 13개 완료 (Flink 반영 전 기준)
-- 필수 스택 남은 것: Django REST, Vue 3, pgvector, HDFS, Elasticsearch. Kafka는 릴레이 경유(직접 전송 남음)
+- 57개 중 완료 13 / 부분 25 / 미착수 19, Must 40개 중 13개 완료 (Flink 반영 전 기준, Django·Vue·보관 반영 후 다시 셀 것)
+- 필수 스택: Django ✅(DRF는 아님), Vue 3 ✅, Spark·Airflow ✅, Flink ✅(교체 ①), Parquet + S3 ✅(HDFS 대신, 결정)
+  - 남은 것: pgvector, Elasticsearch. Kafka는 릴레이 경유(직접 전송 남음)
 - 고정 공개 주소(HTTPS) 해결 (12/19)
 
 ## 이후 일정
 - 12/18: Airflow + Spark 일일 배치 ✅
-- 12/19: Flink 교체 ① ✅, GTX-A 시간표 ✅, 저장소 정리 ✅, 공개 주소(nginx) ✅
-- 12/21 (월): 06:30 이후 Flink 실데이터 확인(실시간 열차 화면, 도착·지연 일치, 메모리) → 교체 ②, Kafka 직접 전송
+- 12/19: Flink 교체 ① ✅, GTX-A 시간표 ✅, 저장소 정리 ✅, 공개 주소(nginx) ✅,
+  노선도 ✅, DiskFull ✅, Parquet 보관 + S3 ✅, Django + Vue(팀원) ✅, 추천 7일·속도 ✅, 파일 18개 정리 ✅
+- 12/21 (월):
+  - 06:30 이후 Flink 실데이터 확인(실시간 열차 화면, 도착·지연 일치, 메모리) → 교체 ②, Kafka 직접 전송
+  - 수집 시간에 웹 확인: Django 메모리, 추천 시간, 실시간 열차 표시
+  - 21:00 첫 자동 배치 확인: delay_stats → archive → upload_s3 모두 성공, S3에 12/21 파일 생김
   - 추천에 P90 "안정 출발" + 과거 날짜로 정시 도착률 재현 (추천 코드는 팀원과 조율)
-- 12/20–22: Django + Vue로 옮기기(팀원과 나눔), pgvector, (선택) Elasticsearch 역 검색·HDFS·AI 에이전트
+- 12/20–22: pgvector, (선택) Elasticsearch 역 검색·AI 에이전트
 - 12/23: 문서, 발표 자료, 리허설
 - 12/24: 발표, 이후 서버 다운그레이드 또는 삭제
