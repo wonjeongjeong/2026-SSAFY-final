@@ -1,4 +1,4 @@
-"""Copy a compact, secret-free timetable snapshot from the existing EC2 DB."""
+"""Copy a compact, secret-free weekday timetable snapshot (all 19 lines) from the EC2 DB."""
 import base64
 import gzip
 import json
@@ -16,15 +16,8 @@ from pathlib import Path
 r=Path('/home/ubuntu/2026-SSAFY-final')
 sys.path.insert(0,str(r/'src'))
 from subway_collect.db import connect
-s=json.loads((r/'data/status.json').read_text())
-c=connect()
-date=s['date']
-columns=['line','number','station','direction','arrival','departure','day_type','branch','origin','destination','express','valid_from','valid_until','temporary']
-rows=c.execute("""select line,train_no,station_name,direction,arrival_time,departure_time,day_type,
-payload_json->>'brlnNm',payload_json->>'dptreStnNm',payload_json->>'arvlStnNm',
-payload_json->>'etrnYn',payload_json->>'vldBgngDt',payload_json->>'vldEndDt',payload_json->>'tmprTmtblYn'
-from timetable where fetched_date=?""",(date,)).fetchall()
-doc={'service_date':date,'source':'https://www.data.go.kr/data/15143847/openapi.do','columns':columns,'rows':rows}
+from subway_collect.web_timetable import export
+doc=export(connect())   # 1~8호선 최근 평일 API 시간표 + 나머지 노선 최신 평일 표준 시간표
 print(base64.b64encode(gzip.compress(json.dumps(doc,ensure_ascii=False,separators=(',',':')).encode())).decode())
 '''
 
@@ -51,7 +44,7 @@ def main():
     out=folder/f"timetable-{doc['service_date']}.json.gz"
     out.with_suffix('.tmp').write_bytes(content)
     out.with_suffix('.tmp').replace(out)
-    print(json.dumps({'date':doc['service_date'],'rows':len(doc['rows']),'bytes':len(content),'path':str(out)},ensure_ascii=True))
+    print(json.dumps({'date':doc['service_date'],'rows':len(doc['rows']),'bytes':len(content),'path':str(out),'quality':doc.get('quality')},ensure_ascii=False))
 
 if __name__=='__main__':
     main()

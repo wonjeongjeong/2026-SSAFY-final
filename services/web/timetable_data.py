@@ -21,8 +21,8 @@ FOLDER=Path(__file__).parent/'data'
 
 def normalized(value):
     value=re.sub(r'\([^)]*\)','',str(value or ''))
-    value=re.sub(r'[\s·]','',value)
-    return {'서울':'서울역','당고개':'불암산','뚝섬유원지':'자양','지제':'평택지제','춘의역':'춘의','이수':'총신대입구','성수종착':'성수','응암순환':'응암'}.get(value,value)
+    value=re.sub(r'[\s·.]','',value)   # '4.19민주묘지' = '4·19민주묘지'
+    return {'서울':'서울역','샛강역':'샛강','당고개':'불암산','뚝섬유원지':'자양','지제':'평택지제','춘의역':'춘의','이수':'총신대입구','성수종착':'성수','응암순환':'응암'}.get(value,value)
 
 
 _station_index=defaultdict(set)
