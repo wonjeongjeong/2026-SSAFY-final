@@ -4,9 +4,9 @@
 
 ## 로컬 웹 실행
 
-`start_web.cmd`를 실행하거나 `python services/web/server.py`를 실행한 뒤 **http://127.0.0.1:5173** 에 접속하세요. 외부 패키지 설치 없이 Python 3.10 이상으로 실행합니다.
+`start_web.cmd`를 실행하면 Django API(127.0.0.1:8000)와 Vue 개발 서버가 함께 뜹니다. 자세한 내용은 [backend 안내](../services/backend/README.md)와 [frontend 안내](../services/frontend/README.md)를 보세요.
 
-19개 노선 지도와 역 검색에서 출발역·도착역·목표 시각을 설정하면 **실제 시간표와 현재 도착정보를 이용해 여러 경로를 비교**합니다. 빠른 도착·늦은 출발·여유 있는 출발·환승 적은 경로를 나눠 보여주고 15초마다 다시 계산합니다. 로컬 PC의 기존 `subway-collector` SSH 설정과 시간표 캐시가 필요합니다. **혼잡 대기는 사용자 시나리오이며, 9호선은 현재 일부 운행 시간표만 확보했습니다.** [실행 안내](../services/web/README.md) · [계산 방식과 한계](live-route-draft.md)
+19개 노선 지도와 역 검색에서 출발역·도착역·목표 시각을 설정하면 **실제 시간표와 현재 도착정보를 이용해 여러 경로를 비교**합니다. 빠른 도착·늦은 출발·여유 있는 출발·환승 적은 경로를 나눠 보여주고 15초마다 다시 계산합니다. 로컬 PC의 기존 `subway-collector` SSH 설정과 시간표 캐시가 필요합니다. **혼잡 대기는 사용자 시나리오이며, 9호선은 현재 일부 운행 시간표만 확보했습니다.** [실행 안내](../services/web/README.md) · [계산 방식과 한계](../services/web/README.md)
 
 열차 지연과 환승 대기, 혼잡으로 인한 추가 대기를 고려해 목표 도착 시각에 맞는 열차를 추천하는 프로젝트입니다. 현재 구현 범위는 **출퇴근 데이터 수집·지연 관측값 생성과 로컬 실시간 경로 초안**입니다. 실시간 수집은 19개 노선, 15초 간격이며 일반·급행·특급 구분과 도착예정시간을 보존합니다. 수집기의 지연 매칭은 1~8호선과 공식 XLSX 적재 후 코레일 5개 노선을 지원합니다. 웹 계산용 시간표는 별도 보완 스크립트로 19개 노선 자료를 확보했습니다. [수신 확인과 설정](realtime-coverage.md)
 
@@ -27,14 +27,13 @@
 
 **키 없이 실행하면 대기합니다. 실행 중이라는 사실과 실제 데이터 수신 성공은 다릅니다.** `--status`의 `rows`, `requests`, `last_position`을 확인하세요.
 
-## 오늘 화요일부터 시작하기
+## 처음 시작하기
 
 Python **3.10 이상**이 필요하며 수집기 실행에는 외부 패키지가 필요 없습니다.
 
 1. `.env.example`을 `.env`로 복사하고 본인의 인증키를 입력합니다. 이미 `.env`가 있다면 그 파일을 수정합니다.
-2. `start_background.cmd`를 실행합니다. 현재 시간이 수집 시간 안이면 즉시 요청하며, 밖이면 다음 시간까지 대기합니다.
-3. `register_daily.cmd`를 한 번 실행하면 로그인 시 및 매일 06:25·17:25 자동 시작을 등록합니다. 작업 이름은 `SSAFY-SeoulSubway-DailyCollector`입니다. PC 권한 때문에 작업 스케줄러 등록이 거부되면 **현재 사용자 시작프로그램 바로가기**로 자동 전환합니다. 이 경우 로그인 시 켜진 수집기가 매일 시간대를 판단하며, 수동 중지한 수집기의 자동 복구는 다음 로그인 때 이루어집니다.
-4. `status_background.cmd`로 프로세스 상태와 실제 저장 건수를 확인합니다. `stop_background.cmd`로 중지합니다.
+2. 수집기는 EC2에서 systemd 서비스로 돕니다(12/19 기준 Windows 실행 파일은 삭제). 켜기·끄기: `sudo systemctl start|stop subway-collector`. 수집 시간 밖이면 다음 시간까지 대기합니다.
+3. 상태: `systemctl status subway-collector`, 실제 저장 건수는 `python collector.py --status`로 확인합니다.
 
 ```dotenv
 SEOUL_SUBWAY_API_KEY=서울_열린데이터광장_실시간지하철_인증키
@@ -82,8 +81,7 @@ python collector.py --export 2026-11-10        # 해당 날짜 CSV 다시 생성
 python collector.py --load-reference transfer_times data/reference/파일.csv  # 정적 CSV 적재
 python collector.py --load-timetable 파일.xlsx --valid-from 2026-09-01 [--line 수인분당선] [--day-type 평일]  # 코레일 시각표 적재
 python -m unittest discover -s tests -v        # 실제 키 없이 검증
-python scripts/backup.py                      # SQLite 일관된 스냅샷 + 원본 + 키 백업
-powershell -File scripts/register_schedule.ps1 -Remove
+python scripts/backup.py                      # PostgreSQL 덤프 + 원본·설정 백업
 ```
 
 백업 ZIP에는 인증키가 들어갈 수 있습니다. PC 초기화 전 외장 저장소나 다른 PC로 복사해야 합니다. 같은 PC의 `backups/`만으로는 초기화에 대비할 수 없습니다.

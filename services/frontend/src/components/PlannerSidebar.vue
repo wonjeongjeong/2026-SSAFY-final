@@ -49,6 +49,12 @@ function onKey(which, event) {
   }
 }
 function closeSuggestions(which) { window.setTimeout(() => { if (activeField.value === which) activeField.value = null; }, 120); }
+// 고를 수 있는 도착 시각: 지금 ~ 7일 뒤 (서버 planner.py LIMIT_DAYS와 같게). 달력에서 지난 날짜가 막힌다.
+const LIMIT_DAYS = 7;
+function deadlineBound(days) {
+  return new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Seoul', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false })
+    .format(new Date(Date.now() + days * 86_400_000)).replace(' ', 'T');
+}
 function shortcutActive(minutes) {
   return Boolean(props.deadline) && Math.abs(Date.parse(props.deadline) - Date.now() - minutes * 60_000) < 90_000;
 }
@@ -118,7 +124,8 @@ function quickRoute(originName, destinationName, offset) {
             @click="emit('update:origin', destination); emit('update:destination', origin)">⇅</button>
         </div>
         <label class="field-label" for="deadline"><span class="label-icon">◷</span>도착역에 언제까지 도착할까요?</label>
-        <input id="deadline" type="datetime-local" class="date-input" required :value="deadline" @input="emit('update:deadline', $event.target.value)">
+        <input id="deadline" type="datetime-local" class="date-input" required :value="deadline" :min="deadlineBound(0)" :max="deadlineBound(LIMIT_DAYS)"
+          @focus="$forceUpdate()" @input="emit('update:deadline', $event.target.value)">
         <div class="time-shortcuts"><button v-for="minutes in [60, 90, 120]" :key="minutes" type="button"
           :class="{ active: shortcutActive(minutes) }" :data-offset="minutes"
           @click="emit('set-deadline', minutes)">{{ minutes === 60 ? '1시간 뒤' : minutes === 90 ? '1시간 반 뒤' : '2시간 뒤' }}</button></div>

@@ -196,7 +196,7 @@
 - [ ] 구간마다 계산 근거(`live_projection` 실시간 반영, `similar_day` 비슷한 날 🔶, `historical_average` 과거 평균, `timetable` 시간표 기준)가 표시된다.
 - [ ] 화면을 열어 두면 30초마다 다시 계산하고, 추천이 바뀌면 안내가 뜬다.
 - [ ] 도착 불가능, 시간표 없음, 실시간 연결 실패를 각각 다른 문구로 안내한다.
-- [ ] 🔄 **Django 전환 기준**: 같은 입력에 대해 Django API 응답이 기존 `server.py` 응답과 같다(경로 탐색 코드 `planner.py`는 그대로 가져다 쓴다).
+- [ ] 🔄 **Django 전환 기준**: 같은 입력에 대해 Django API 응답이 기존 `server.py`(12/19 삭제) 응답과 같다(경로 탐색 코드 `planner.py`는 그대로 가져다 쓴다).
 - [ ] **데이터 반영**: 실시간 지연은 관측 후 90초 안에만 쓰고, 과거 통계는 최근 30일·표본 2건 이상만 쓴다.
 
 **F-06 노선도**
@@ -923,7 +923,7 @@ PyFlink로 작성해 Python 규칙(`derive.py`)을 그대로 import한다. 전�
   "answer": "내일 08:02 대곡에서 GTX-A를 타고 수서에서 3호선, 교대에서 2호선으로 갈아타면 08:51 역삼 도착 예정이에요(여유 9분). …",
   "recommendation": { "status": "ok", "recommended": { "board_at": "2026-12-18T08:02:00+09:00", "arrive_at": "2026-12-18T08:51:00+09:00", "legs": [] } },
   "citations": [
-    { "doc": "docs/live-route-draft.md#계산", "snippet": "환승은 공식 최단 이동시간 + 추가 여유 + 승차 여유 30초로 판단한다." },
+    { "doc": "services/web/README.md", "snippet": "환승은 공식 최단 이동시간 + 추가 여유 + 승차 여유 30초로 판단한다." },
     { "doc": "delay_stats/2026-12-17|7|2|역삼|1|WEEKDAY|8", "snippet": "2호선 역삼 하행 평일 8시 최근 7일 평균 지연 74초" }
   ]
 }
@@ -1100,7 +1100,7 @@ PyFlink로 작성해 Python 규칙(`derive.py`)을 그대로 import한다. 전�
 | `kafka_pipeline.py` (DB → Kafka 릴레이) | 위치 전송 | 삭제 🔄 | 수집기가 직접 전송 |
 | `stream_pipeline.py`, `stream_state.py`, 지연 처리 프로세스 | 도착·지연·Redis | `pipelines/streaming/flink/` 🔄 | PyFlink 작업 |
 | — | 일 배치 | `pipelines/batch/spark/`, `pipelines/batch/dags/` 🔶 | Spark 작업, Airflow DAG |
-| `services/web/*.py` | 추천 엔진, 경로 탐색, 구형 표준 라이브러리 서버 | `services/backend/` (Django) | 추천 로직 모듈은 재사용, `services/web/server.py`는 롤백용으로 유지 |
+| `services/web/*.py` | 추천 엔진, 경로 탐색, 구형 표준 라이브러리 서버 | `services/backend/` (Django) | 추천 로직 모듈은 재사용, `services/web/server.py`는 Django 운영 확인 후 삭제(12/19, git 기록에 남음) |
 | `services/web/public/` | 기존 HTML/CSS/JS 화면·동작 | `services/frontend/src/components/` (Vue 3 + Vite) | 화면·상호작용은 Vue. Python 계산 모듈은 Django에서 호출 |
 | — | RAG·Agent, 벡터 | `services/api/assistant/`, `ml/` 🔶 | |
 | `infra/kafka.compose.yml`, `*.service` | Kafka·Redis, systemd | `infra/docker-compose.yml` 🔄 | EC2 한 대의 전체 스택 (수집기는 systemd 유지) |

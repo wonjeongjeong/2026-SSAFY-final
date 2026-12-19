@@ -93,6 +93,10 @@ async function search({ scroll = false } = {}) {
     state.formError = '출발역과 도착역을 목록에서 선택해 주세요.';
     return;
   }
+  // 직접 입력한 시각도 확인한다: 지난 시각이나 7일 뒤보다 먼 시각은 보내지 않는다 (입력칸은 한국 시간)
+  const deadlineMs = Date.parse(`${state.deadline}:00+09:00`);
+  if (!(deadlineMs > Date.now())) { state.formError = '도착 시각은 지금 이후로 선택해 주세요.'; return; }
+  if (deadlineMs > Date.now() + 7 * 86_400_000) { state.formError = '도착 시각은 7일 이내로 선택해 주세요.'; return; }
   state.busy = true;
   state.formError = '';
   state.hasSearched = true;

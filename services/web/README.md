@@ -1,6 +1,6 @@
 # 여유 — 실제 시간표와 실시간 경로 초안
 
-웹 앱은 Django API와 Vue 화면으로 옮겼습니다. 새 실행 방법은 [backend 안내](../backend/README.md)와 [frontend 안내](../frontend/README.md)를 보세요. 기존 `server.py`는 비교와 롤백을 위해 남겨 둔 이전 실행기입니다.
+웹 앱은 Django API와 Vue 화면으로 옮겼습니다. 새 실행 방법은 [backend 안내](../backend/README.md)와 [frontend 안내](../frontend/README.md)를 보세요. 이전 실행기(`server.py`)와 옛 화면 JS는 12/19에 지웠습니다(필요하면 git 기록 `02f967d`에서 되살림). `public/`의 CSS·favicon은 Vue가 그대로 씁니다.
 
 ## 처음 실행하거나 시간표를 갱신할 때
 
@@ -37,7 +37,6 @@ EC2 운영에서는 `live_data.py`가 `LIVE_SNAPSHOT_URL`(기본 `http://127.0.0
 
 탐색은 탑승 횟수별 전방·역방향으로 수행하며 상태별 대안 수와 최대 환승 횟수를 제한합니다. 모든 경로의 전역 최적성이나 실제 도착을 보장하지 않습니다. 다음 날은 요일·유효기간이 맞는 시간표를 사용하고 현재 지연을 다음 날에 적용하지 않습니다. 공휴일은 수집기 `day_type_overrides`를 공유합니다.
 
-전체 설계·출처·범위는 [실시간 경로 초안](../../docs/live-route-draft.md)을 참고하세요.
 
 ## 검증
 
@@ -48,4 +47,4 @@ python -B -m unittest discover -s tests -q
 
 가상 운행 데이터는 테스트 파일에만 있습니다. 실제 화면에는 예시 배차·예시 열차를 제공하지 않습니다.
 
-핵심 계산 모듈: `timetable_data.py`(정규화), `prediction.py`(실시간 보정), `journey_search.py`(여러 경로 및 역산), `transfers.py`(환승 정책), `live_data.py`/`live_gateway_remote.py`(실시간 조회). 새 화면은 `services/frontend/src/components/`의 Vue 컴포넌트에서 렌더링합니다. `public/app.js`, `public/journeys.js`, `public/live.js`는 이전 표준 라이브러리 서버를 위한 보존본입니다.
+핵심 계산 모듈: `timetable_data.py`(정규화), `prediction.py`(실시간 보정), `journey_search.py`(여러 경로 및 역산), `transfers.py`(환승 정책), `live_data.py`/`live_gateway_remote.py`(실시간 조회). 새 화면은 `services/frontend/src/components/`의 Vue 컴포넌트에서 렌더링합니다.
