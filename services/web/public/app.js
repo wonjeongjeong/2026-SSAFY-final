@@ -96,10 +96,29 @@ function renderMap(){
   initPanZoom();updateView();animateTrains();
 }
 
-function labelPosition(s){
+// 환승역: 노선마다 다른 공식 좌표들을 감싸는 캡슐 (역 중심 s.x,s.y 기준 상대 좌표)
+function stationShape(s){
+  const pts=(s.points||[]).map(([x,y])=>[x-s.x,y-s.y]);
+  if(pts.length<2)return null;
+  const hull=convexHull(pts);
+  const xs=pts.map(p=>p[0]),ys=pts.map(p=>p[1]);
+  return {points:hull.map(p=>p.join(',')).join(' '),closed:hull.length>2,box:{left:Math.min(...xs),right:Math.max(...xs),top:Math.min(...ys),bottom:Math.max(...ys)}};
+}
+
+function convexHull(points){
+  const p=[...points].sort((a,b)=>a[0]-b[0]||a[1]-b[1]);
+  const cross=(o,a,b)=>(a[0]-o[0])*(b[1]-o[1])-(a[1]-o[1])*(b[0]-o[0]);
+  const half=list=>{const out=[];for(const q of list){while(out.length>=2&&cross(out[out.length-2],out[out.length-1],q)<=0)out.pop();out.push(q);}return out;};
+  const lower=half(p),upper=half([...p].reverse());
+  const hull=lower.slice(0,-1).concat(upper.slice(0,-1));
+  return hull.length?hull:p.slice(0,1);
+}
+
+function labelPosition(s,shape){
   const p=s.label_position||'E';
-  let x=p.includes('W')?-15:p.includes('E')?15:0;
-  let y=p.includes('N')?-15:p.includes('S')?25:5;
+  const b=shape?.box||{left:0,right:0,top:0,bottom:0};
+  let x=p.includes('W')?b.left-15:p.includes('E')?b.right+15:(b.left+b.right)/2;
+  let y=p.includes('N')?b.top-15:p.includes('S')?b.bottom+25:(b.top+b.bottom)/2+5;
   let anchor=x<0?'end':x>0?'start':'middle',rotate='';
   return {x,y,anchor,rotate};
 }
@@ -109,10 +128,10 @@ function renderStations(){
   const routeSet=new Set(state.selectedTrip?.legs.flatMap(l=>l.stations)||[]);
   $('#station-layer').innerHTML=state.network.stations.map(s=>{
     const selected=s.id===state.origin?'출발':s.id===state.destination?'도착':null;
-    const label=labelPosition(s);const transfer=s.lines.length>1;const color=transfer?'#66776a':state.network.lines.find(l=>l.id===s.lines[0]).color;
+    const shape=stationShape(s);const label=labelPosition(s,shape);const transfer=s.lines.length>1;const color=transfer?'#66776a':state.network.lines.find(l=>l.id===s.lines[0]).color;
     const nameLabel=s.name.length>7?`<tspan x="${label.x}">${esc(s.name.slice(0,5))}</tspan><tspan x="${label.x}" dy="16">${esc(s.name.slice(5))}</tspan>`:esc(s.name);
     const muted=state.focusLine&&!s.lines.includes(state.focusLine);
-    return `<g class="station ${transfer?'is-transfer':''} ${selected?'is-selected':''} ${routeSet.has(s.id)?'on-route':''} ${muted?'line-muted':''}" data-station="${s.id}" transform="translate(${s.x} ${s.y})" role="button" tabindex="0" aria-label="${esc(s.name)}, ${s.lines.map(lineName).join('·')}${selected?`, ${selected}역`:''}"><circle class="station-hit" r="16"/><circle class="station-circle" r="${transfer?8:5}" stroke="${color}"/>${transfer?'<circle class="inner-circle" r="4"/>':''}<text x="${label.x}" y="${label.y}" text-anchor="${label.anchor}" transform="${label.rotate}">${nameLabel}</text>${selected?`<g class="station-badge" transform="translate(-29 -65)"><rect width="58" height="30" rx="8"/><path d="M24 30l5 7 5-7" fill="#19313b"/><text x="29" y="21" text-anchor="middle">${selected}</text></g>`:''}</g>`;
+    return `<g class="station ${transfer?'is-transfer':''} ${shape?'is-capsule':''} ${selected?'is-selected':''} ${routeSet.has(s.id)?'on-route':''} ${muted?'line-muted':''}" data-station="${s.id}" transform="translate(${s.x} ${s.y})" role="button" tabindex="0" aria-label="${esc(s.name)}, ${s.lines.map(lineName).join('·')}${selected?`, ${selected}역`:''}">${shape?['station-hit station-hit-capsule','capsule-outer','capsule-inner'].map(c=>`<${shape.closed?'polygon':'polyline'} class="${c}" points="${shape.points}"/>`).join(''):`<circle class="station-hit" r="16"/><circle class="station-circle" r="${transfer?8:5}" stroke="${color}"/>${transfer?'<circle class="inner-circle" r="4"/>':''}`}<text x="${label.x}" y="${label.y}" text-anchor="${label.anchor}" transform="${label.rotate}">${nameLabel}</text>${selected?`<g class="station-badge" transform="translate(-29 -65)"><rect width="58" height="30" rx="8"/><path d="M24 30l5 7 5-7" fill="#19313b"/><text x="29" y="21" text-anchor="middle">${selected}</text></g>`:''}</g>`;
   }).join('');
 }
 

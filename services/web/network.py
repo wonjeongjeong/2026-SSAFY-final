@@ -9,6 +9,7 @@ from collections import defaultdict
 import json
 from pathlib import Path
 from itertools import combinations
+import math
 from line_catalog import EXTRA_LINES
 
 SOURCE_URL='https://www.seoulmetro.co.kr/kr/getLineData.do'
@@ -31,12 +32,57 @@ def point(value):
     return [round(x*10+80,2),round(y*10+80,2)]
 
 
+def track_points(rows):
+    """역 표시 좌표가 선로에서 옆으로 튀어나온 곳은 바로 앞 선로 점을 역 위치로 쓴다.
+
+    공식 노선도 원본은 일부 역(경춘선 청량리·회기·상봉, 2호선 동대문역사문화공원 등)에
+    다른 노선과 같은 '역 표시 좌표'를 넣어 두고, 실제 선로는 앞뒤 점으로 그린다.
+    그 좌표를 선에 그대로 이으면 선이 역마다 위아래로 꺾인다.
+    판정: 앞 점 P(역 아님)에서 역 S로 가는 방향이 다음 점 N으로 가는 방향과
+    직각이거나 반대(내적 ≤ 0)이고 P–S가 30 이하이면, S 대신 P를 쓴다.
+    """
+    coords=[(r,point(r.get('data-coords') or r['data-moveTo'])) for r in rows if r.get('data-coords') or r.get('data-moveTo')]
+    fixed={}
+    for i in range(1,len(coords)-1):
+        row,here=coords[i];(before,p),(after,n)=coords[i-1],coords[i+1]
+        if not row.get('station-nm') or 'data-moveTo' in row or before.get('station-nm') or 'data-moveTo' in before or 'data-moveTo' in after:
+            continue
+        ps=(here[0]-p[0],here[1]-p[1]);pn=(n[0]-p[0],n[1]-p[1])
+        if 0<math.hypot(*ps)<=30 and ps[0]*pn[0]+ps[1]*pn[1]<=0:
+            fixed[id(row)]=p
+    return fixed
+
+
+def smooth(points):
+    """같은 점 반복과 '갔다가 되돌아오는' 점(예: 수인분당선 왕십리 옆 30px 돌출)을 뺀다."""
+    out=[]
+    for q in points:
+        if out and out[-1]==q:
+            continue
+        while len(out)>=2:
+            a,b=out[-2],out[-1]
+            ab=(b[0]-a[0],b[1]-a[1]);bq=(q[0]-b[0],q[1]-b[1])
+            if ab[0]*bq[1]-ab[1]*bq[0]==0 and ab[0]*bq[0]+ab[1]*bq[1]<0:
+                out.pop()
+            else:
+                break
+        out.append(q)
+    return out
+
+
 def make_network():
     stations={}
     source_lists={}
     by_name={}
+    on_track={}
+    for key in SOURCE_KEYS.values():
+        on_track.update(track_points(SOURCE[key]['stations']))
+    def coords(row):
+        return on_track.get(id(row)) or point(row['data-coords'])
     for number,key in SOURCE_KEYS.items():
         names=[]
+        rows=[r for r in SOURCE[key]['stations'] if r.get('data-coords') or r.get('data-moveTo')]
+        position={id(r):i for i,r in enumerate(rows)}
         for row in SOURCE[key]['stations']:
             if not row.get('station-nm'):
                 continue
@@ -45,10 +91,20 @@ def make_network():
             if name=='총신대입구':
                 name='총신대입구(이수)'
             if uid not in stations:
-                x,y=point(row['data-coords'])
+                x,y=coords(row)
                 stations[uid]=dict(id=uid,name=name,x=x,y=y,lines=[],
-                                   label_position=row.get('data-labelPos','E').upper(),aliases=[])
+                                   label_position=(row.get('data-labelPos') or '').upper(),aliases=[],points=[])
             station=stations[uid]
+            # 환승역은 노선마다 공식 노선도 좌표가 다르다 (예: 상봉 경의중앙선·경춘선 30px).
+            # 화면은 이 좌표들을 모두 감싸는 캡슐로 역을 그려 선이 역을 비껴가지 않게 한다.
+            here=coords(row)
+            i=position.get(id(row),-9)
+            # 역 바로 옆(10 이내) 선로 점도 역에 포함 (예: 수인분당선 왕십리 → 옆 선로로 꺾임)
+            near=[here]+[point(n['data-coords']) for n in (rows[max(0,i-1):i+2] if i>=0 else [])
+                          if n is not row and not n.get('station-nm') and n.get('data-coords')]
+            for q in near:
+                if math.dist(q,here)<=10 and all(abs(q[0]-o[0])>1 or abs(q[1]-o[1])>1 for o in station['points']):
+                    station['points'].append(q)
             if number not in station['lines']:
                 station['lines'].append(number)
             if name!=station['name'] and name not in station['aliases']:
@@ -105,25 +161,25 @@ def make_network():
         for row in SOURCE[key]['stations']:
             if 'data-moveTo' in row:
                 if len(drawing)>1:
-                    drawings[number].append(drawing)
+                    drawings[number].append(smooth(drawing))
                 drawing=[point(row['data-moveTo'])]
                 previous=station_uid(row['data-uid']) if row.get('data-uid') else None
                 segment=drawing.copy()
                 continue
             if 'data-coords' not in row:
                 continue
-            coordinate=point(row['data-coords'])
+            coordinate=coords(row)
             drawing.append(coordinate)
             segment.append(coordinate)
             uid=station_uid(row['data-uid']) if row.get('data-uid') else code_to_uid.get(row.get('station-cd'))
             if uid in stations:
                 if previous and previous!=uid:
-                    edges.append(dict(line_id=number,origin=previous,destination=uid,points=segment))
+                    edges.append(dict(line_id=number,origin=previous,destination=uid,points=smooth(segment)))
                 if previous!=uid:
                     previous=uid
                     segment=[coordinate]
         if len(drawing)>1:
-            drawings[number].append(drawing)
+            drawings[number].append(smooth(drawing))
     # Build example service paths from actual adjacent stations. Branches and
     # disconnected GTX-A sections must never become a single flattened ride.
     for number in list(SOURCE_KEYS)[8:]:
@@ -141,6 +197,33 @@ def make_network():
                     pattern(number,str(len(patterns)),path)
                     break
                 todo.extend((neighbor,path+[neighbor]) for neighbor in adjacent[current] if neighbor not in path)
+    for station in stations.values():
+        if len(station['lines'])<2:      # 캡슐은 환승역만
+            station['points']=[[station['x'],station['y']]]
+    # 원본에 이름 위치가 없는 역(경의중앙선 임진강~금촌, 1호선 소요산~덕정 등)은 기본 'E'이면
+    # 가로 노선에서 이름이 선 위에 겹친다. 붙은 선 방향으로 정한다: 가로 → 아래(S), 그 밖 → 오른쪽(E).
+    for station in stations.values():
+        if station['label_position']:
+            continue
+        here=(station['x'],station['y']);dirs=[]
+        for edge in edges:
+            if station['id'] in (edge['origin'],edge['destination']) and len(edge['points'])>1:
+                pts=edge['points'] if edge['origin']==station['id'] else edge['points'][::-1]
+                nxt=next((q for q in pts if math.dist(q,here)>1),None)
+                if nxt: dirs.append((nxt[0]-here[0],nxt[1]-here[1]))
+        station['label_position']='S' if dirs and all(abs(dx)>abs(dy) for dx,dy in dirs) else 'E'
+    def trim(path,number):
+        # 종착역 뒤 꼬리(원본 노선도에서 노선 번호 표시가 놓이던 자리)를 자른다. 20 미만 꼬리는 둔다.
+        marks=[p for st in stations.values() if number in st['lines'] for p in st['points']]
+        on=[i for i,q in enumerate(path) if any(math.dist(q,m)<=1 for m in marks)]
+        if not on:
+            return path
+        first,last=on[0],on[-1]
+        if min(math.dist(path[0],m) for m in marks)<20: first=0
+        if min(math.dist(path[-1],m) for m in marks)<20: last=len(path)-1
+        return path[first:last+1]
+    for number in drawings:
+        drawings[number]=[t for t in (trim(p,number) for p in drawings[number]) if len(t)>1]
     lines=[]
     for number in COLORS:
         ids=list(dict.fromkeys(source_lists[number]))

@@ -88,3 +88,11 @@
   .map-footer > span:last-child { display: none; }
   .journey-leg { flex-basis: auto; }
 }
+/* 환승역 캡슐: 노선마다 다른 좌표를 한 역으로 감싼다 (선이 역을 비껴가지 않게) */
+#subway-map .capsule-outer, #subway-map .capsule-inner { stroke-linecap: round; stroke-linejoin: round; transition: .2s; }
+#subway-map .capsule-outer { fill: #637169; stroke: #637169; stroke-width: 18.6; }
+#subway-map .capsule-inner { fill: #fff; stroke: #fff; stroke-width: 14; }
+#subway-map .station-hit-capsule { fill: transparent; stroke: transparent; stroke-width: 32; stroke-linecap: round; stroke-linejoin: round; }
+#subway-map .station.is-capsule:hover .capsule-inner, #subway-map .station.is-capsule:focus .capsule-inner { fill: #dff0cf; stroke: #dff0cf; }
+#subway-map .station.is-capsule.is-selected .capsule-outer { fill: #193b31; stroke: #193b31; stroke-width: 20; }
+#subway-map .station.is-capsule.is-selected .capsule-inner { fill: #d9f6a6; stroke: #d9f6a6; }
