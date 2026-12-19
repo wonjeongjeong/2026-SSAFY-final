@@ -1,0 +1,78 @@
+# Flink 실시간 처리 (Kafka 위치 → 도착·지연 → PostgreSQL + Redis). 작업 코드: pipelines/streaming/flink/yeoyu_stream.py
+# 서버에서: sudo docker compose -f infra/flink.compose.yml up -d --build
+# - application 모드: JobManager가 뜨면서 작업을 바로 제출한다. 컨테이너가 다시 뜨면 작업도 다시 뜬다
+#   (Kafka 오프셋은 체크포인트 때 커밋되고, 열차별 상태는 없으면 positions 표에서 복구한다).
+# - 메모리 상한: JobManager 640MB, TaskManager 1.4GB (Python 작업 프로세스 포함). 병렬도 1.
+# - 네트워크는 host (Kafka·Redis·PostgreSQL이 127.0.0.1에만 열려 있다). Flink 포트도 127.0.0.1에만 연다.
+#   웹 화면: 127.0.0.1:8081 (SSH 터널: ssh -L 8081:127.0.0.1:8081 subway-collector)
+# - PyFlink 리눅스 휠은 x86_64만 있어 platform을 고정한다 (Apple Silicon Mac에서는 에뮬레이션).
+name: yeoyu-stream
+
+x-flink: &flink
+  build: ../pipelines/streaming/flink
+  image: yeoyu-flink:1.20.6
+  platform: linux/amd64
+  network_mode: host
+  env_file:
+    - path: ../.env          # DATABASE_URL. format: raw = 값 안의 $를 변수로 해석하지 않는다
+      format: raw
+      required: false        # Mac 시험에서는 .env 대신 덮어쓰기 파일로 DATABASE_URL을 준다
+  volumes:
+    - ..:/opt/yeoyu:ro
+    - flink-checkpoints:/opt/flink/checkpoints
+  restart: unless-stopped
+
+x-flink-conf: &flink-conf |
+  jobmanager.rpc.address: localhost
+  jobmanager.bind-host: 127.0.0.1
+  taskmanager.bind-host: 127.0.0.1
+  taskmanager.host: localhost
+  rest.address: localhost
+  rest.bind-address: 127.0.0.1
+  rest.port: 8081
+  jobmanager.memory.process.size: 640m
+  taskmanager.memory.process.size: 1400m
+  taskmanager.memory.managed.fraction: 0.35
+  taskmanager.numberOfTaskSlots: 1
+  parallelism.default: 1
+  python.executable: python3
+  python.client.executable: python3
+  state.backend.type: hashmap
+  execution.checkpointing.interval: 60s
+  execution.checkpointing.mode: EXACTLY_ONCE
+  state.checkpoints.dir: file:///opt/flink/checkpoints
+  state.checkpoints.num-retained: 2
+  restart-strategy.type: exponential-delay
+  restart-strategy.exponential-delay.initial-backoff: 10s
+  restart-strategy.exponential-delay.max-backoff: 2min
+
+services:
+  flink-jobmanager:
+    <<: *flink
+    command: >-
+      standalone-job --job-classname org.apache.flink.client.python.PythonDriver
+      -py /opt/yeoyu/pipelines/streaming/flink/yeoyu_stream.py
+      --start latest --bootstrap-servers localhost:9092 --redis-url redis://127.0.0.1:6379/0
+    environment:
+      FLINK_PROPERTIES: *flink-conf
+      YEOYU_ROOT: /opt/yeoyu
+      PYTHONPATH: /opt/yeoyu   # Python 작업 프로세스가 저장소 코드(src/subway_collect)를 가져다 쓴다
+      YEOYU_WORK_DIR: /tmp/yeoyu
+      TZ: Asia/Seoul
+    mem_limit: 700m
+
+  flink-taskmanager:
+    <<: *flink
+    command: taskmanager
+    depends_on:
+      - flink-jobmanager
+    environment:
+      FLINK_PROPERTIES: *flink-conf
+      YEOYU_ROOT: /opt/yeoyu
+      PYTHONPATH: /opt/yeoyu   # Python 작업 프로세스가 저장소 코드(src/subway_collect)를 가져다 쓴다
+      YEOYU_WORK_DIR: /tmp/yeoyu
+      TZ: Asia/Seoul
+    mem_limit: 1500m
+
+volumes:
+  flink-checkpoints:
