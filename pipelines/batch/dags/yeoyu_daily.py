@@ -2,12 +2,14 @@
 
 1. wait_for_delays: 그날 도착이 모두 지연 계산까지 끝났는지 확인 (끝날 때까지 5분마다 다시 봄)
 2. delay_stats: Spark로 최근 7일·30일 지연 통계 → PostgreSQL delay_stats
+3. archive: 그날의 positions·arrival_samples·arrivals·delays → Parquet (data/archive/<표>/date=YYYY-MM-DD/)
+   delay_stats가 실패해도 보관은 돈다 (trigger_rule=all_done). 다시 돌리면 그 날짜 파일을 덮어쓴다.
 
 stat_date(집계 기준일)는 DAG가 실행되는 날(KST)이다. Airflow의 논리 날짜(logical date)는 구간의 시작이라
 하루 앞(직전 평일)으로 보이므로, 기준일은 구간의 끝(data_interval_end)으로 정한다.
   - 지난 날짜 채우기: airflow dags backfill yeoyu_daily -s 2026-11-11 -e 2026-12-16  → 기준일 11/12 ~ 12/17
   - 특정 날짜 한 번: airflow dags trigger yeoyu_daily -c '{"stat_date": "2026-12-17"}'
-다음에 붙일 작업: day_profiles(pgvector), 일 리포트 PDF, 오래된 원본 → HDFS, Elasticsearch 색인.
+다음에 붙일 작업: day_profiles(pgvector), 일 리포트 PDF, Elasticsearch 색인.
 """
 import os
 
@@ -15,6 +17,7 @@ import pendulum
 from airflow import DAG
 from airflow.operators.bash import BashOperator
 from airflow.sensors.python import PythonSensor
+from airflow.utils.trigger_rule import TriggerRule
 
 ROOT = os.environ.get('YEOYU_ROOT', '/opt/yeoyu')
 STAT_DATE = ("{{ dag_run.conf.get('stat_date') if dag_run and dag_run.conf and dag_run.conf.get('stat_date') "
@@ -44,7 +47,7 @@ def delays_ready(stat_date):
 
 with DAG(
     dag_id='yeoyu_daily',
-    description='지연 통계(delay_stats) 일 배치',
+    description='지연 통계(delay_stats) + Parquet 보관 일 배치',
     schedule='0 21 * * 1-5',
     start_date=pendulum.datetime(2026, 11, 11, tz='Asia/Seoul'),   # 첫 구간의 끝 = 11/12 21:00 (수집 첫 평일)
     catchup=False,
@@ -65,4 +68,10 @@ with DAG(
         bash_command=SPARK_SUBMIT + f'{ROOT}/pipelines/batch/jobs/delay_stats.py --date {STAT_DATE}',
         execution_timeout=pendulum.duration(minutes=30),
     )
-    wait_for_delays >> delay_stats
+    archive = BashOperator(
+        task_id='archive',
+        bash_command=f'python {ROOT}/pipelines/batch/jobs/archive_day.py --date {STAT_DATE}',
+        trigger_rule=TriggerRule.ALL_DONE,
+        execution_timeout=pendulum.duration(minutes=30),
+    )
+    wait_for_delays >> delay_stats >> archive

@@ -13,9 +13,15 @@
 1. **wait_for_delays**: 그날 도착(`arrivals`) 중 지연 행이 아직 없는 것이 0건이 될 때까지 5분마다 확인 (최대 3시간)
 2. **delay_stats**: `spark-submit --master local[2] --driver-memory 1g`
    - 입력: 기준일까지 30일, `match_status='matched_observation_interval'`, 지연 −120~1200초
-   - 방향·시간대 규칙은 스트림 API의 30일 평균([stream_state.py](../../src/subway_collect/stream_state.py))과 같다 → 추천 코드가 같은 키로 바꿔 읽을 수 있다
+   - 스트림 API([stream_state.py](../../src/subway_collect/stream_state.py))는 이 표의 최신 30일 값을 읽어 추천에 준다 (12/19부터, 전엔 5분마다 직접 집계)
    - 요일: MON..FRI 각각 + `WEEKDAY`(평일 전체). 표본 2건 이상만, 표본 수(`samples`)를 함께 저장
    - 같은 기준일 행을 지우고 다시 넣는다(한 트랜잭션). 여러 번 돌려도 같다
+3. **archive**: [archive_day.py](jobs/archive_day.py) — 그날의 `positions`·`arrival_samples`·`arrivals`·`delays` → Parquet
+   - 위치: `data/archive/<표>/date=YYYY-MM-DD/<표>.parquet` (운행일 기준, 11/12~12/08 기존 보관본과 같은 구조·형식)
+   - 임시 파일에 다 쓴 뒤 이름을 바꿔 그 날짜를 통째로 덮어쓴다 → 다시 돌려도 중복 없음. 쓴 뒤 행 수를 DB와 대조
+   - DB에 그날 행이 없으면 건드리지 않는다 (DB에서 지운 옛 날짜 보관본 보호). delay_stats가 실패해도 돈다
+   - HDFS는 쓰지 않는다 (서버 한 대라 분산·복제 이득이 없고 메모리만 든다, 12/19 결정). 같은 디스크라 백업은 아니다
+   - 지난 날짜 한 번에: `sudo docker exec yeoyu-batch-airflow-scheduler-1 python /opt/yeoyu/pipelines/batch/jobs/archive_day.py --date 2026-12-09 2026-12-10 ...`
 
 기준일(stat_date) = DAG가 실행되는 날(KST). 금 21:00 실행 → 금요일 기준, 월 21:00 실행 → 월요일 기준.
 
@@ -50,4 +56,4 @@ ssh -L 8080:127.0.0.1:8080 subway-collector                         # Mac에서 
 메모리가 빠듯하면 웹 화면만 멈춰도 배치는 돈다: `sudo docker compose -f infra/airflow.compose.yml stop airflow-webserver`
 
 ## 다음에 붙일 작업
-`day_profiles`(pgvector 비슷한 날), 일 리포트 PDF, 오래된 원본 → HDFS, Elasticsearch 색인
+`day_profiles`(pgvector 비슷한 날), 일 리포트 PDF, Elasticsearch 색인, 보관이 자리 잡으면 DB의 오래된 위치 기록 정리
