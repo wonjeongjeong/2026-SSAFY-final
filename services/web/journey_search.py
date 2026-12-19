@@ -3,6 +3,10 @@
 All trains in the requested time window are scanned. Three distinct route
 signatures per (station, line, round) bound work while retaining alternatives;
 this prototype does not claim an unrestricted globally optimal profile.
+
+Result policy: the best journey is always returned first. Extra alternatives
+are returned only when they are close to the best one (see ALT_* constants),
+and journeys that pass through the same station twice are discarded.
 """
 from bisect import bisect_left
 from collections import defaultdict
@@ -39,6 +43,7 @@ def leg(run,start,end):
     return {'line_id':run['line'],'trip_id':run['id'],'direction':run['direction'],
         'origin':a['station'],'destination':b['station'],
         '_run':run,'_start':start,'_end':end,
+        '_stations':tuple(s['station'] for s in run['stops'][start:end+1]),
         'board_ts':a['departure'],'arrive_ts':b['arrival']}
 
 
@@ -47,6 +52,11 @@ def signature(legs):
 
 
 class Search:
+    # 최적 경로 외 대안은 "비슷한 경우"에만 보여준다.
+    ALT_MIN_SECONDS=10*60   # 최적보다 이만큼까지는 늦어도 대안으로 인정
+    ALT_RATIO=0.25          # 최적 소요시간의 이 비율까지 허용 (위 값과 비교해 큰 쪽)
+    ALT_MAX=3               # 최적 외 대안 최대 개수
+
     def __init__(self,runs,policy,now,deadline,max_transfers=3,skip=0):
         self.runs=[r for r in runs if r['stops'][-1]['arrival']>=now and r['stops'][0]['departure']<=deadline]
         self.policy=policy;self.now=now;self.deadline=deadline
@@ -87,6 +97,16 @@ class Search:
         return follows and (same_service or old[indexes[-1]]['arrival']<=following['arrive_ts'])
 
     @staticmethod
+    def revisits(legs):
+        """환승역(구간 첫 역)을 빼고, 이미 지난 역을 다시 지나가면 우회 경로."""
+        seen=set()
+        for n,l in enumerate(legs):
+            for s in (l['_stations'] if n==0 else l['_stations'][1:]):
+                if s in seen: return True
+                seen.add(s)
+        return False
+
+    @staticmethod
     def insert(bucket,label,backwards=False):
         key=(label['station'],label['line'])
         values=bucket[key]
@@ -122,6 +142,7 @@ class Search:
                                 if end<=i: continue
                                 segment=leg(run,i,end);legs=[segment]+label['legs']
                                 if label['legs'] and self.redundant_change(segment,label['legs'][0]): continue
+                                if self.revisits(legs): continue
                                 self.insert(following,{'station':station,'line':line,'direction':run['direction'],'time':stop['departure'],'legs':legs,'signature':signature(legs)},True)
                         if stop['can_alight']:
                             candidates=by_station.get(station,[])
@@ -143,6 +164,7 @@ class Search:
                                 if begin>=i: continue
                                 segment=leg(run,begin,i);legs=label['legs']+[segment]
                                 if label['legs'] and self.redundant_change(label['legs'][-1],segment): continue
+                                if self.revisits(legs): continue
                                 self.insert(following,{'station':station,'line':line,'direction':run['direction'],'time':stop['arrival'],'legs':legs,'signature':signature(legs)})
                         if stop['can_board']:
                             candidates=by_station.get(station,[])
@@ -183,10 +205,15 @@ class Search:
             and other['transfers']<value['transfers']
             and other['board_ts']>=value['board_ts'] and other['arrive_ts']<=value['arrive_ts']
             for other in values)]
-        chosen=values[:8]
-        simplest=min(values,key=lambda r:(r['transfers'],r['arrive_ts']),default=None)
-        if simplest and simplest not in chosen: chosen.append(simplest)
-        return chosen
+        if not values: return []
+        # 최적: 도착이 가장 빠른 경로(역방향은 가장 늦게 출발), 같으면 환승이 적은 쪽.
+        best=min(values,key=lambda r:(-r['board_ts'] if backwards else r['arrive_ts'],r['transfers']))
+        tolerance=max(self.ALT_MIN_SECONDS,self.ALT_RATIO*(best['arrive_ts']-best['board_ts']))
+        def similar(r):
+            gap=best['board_ts']-r['board_ts'] if backwards else r['arrive_ts']-best['arrive_ts']
+            return gap<=tolerance and r['transfers']<=best['transfers']+1
+        alternatives=[r for r in values if r is not best and similar(r)]
+        return [best]+alternatives[:self.ALT_MAX]
 
     def summarize(self,legs):
         materialized=[]
