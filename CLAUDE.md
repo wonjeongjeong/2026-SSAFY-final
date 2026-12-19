@@ -17,6 +17,7 @@
   - 조회: `sudo docker exec -i subway-postgres psql -U subway -d subway -c "..."`
 - 서버 python: 수집기 `/usr/bin/python3`, Kafka·스크립트 `.venv-kafka/bin/python`
 - 수집 시간: 평일 06:30–09:30, 17:30–20:30 (이 시간엔 서버 재시작·재계산 금지)
+- 공개 주소: `https://3-37-51-10.sslip.io` (nginx → 웹 127.0.0.1:5173). Netlify·임시 터널은 쓰지 않는다
 
 ## 규칙
 - 코드 수정·커밋·push는 Mac에서만. 서버는 `git pull` 후 서비스 재시작만. 서버에서 `git add`/`commit`/`apply` 금지.
@@ -28,6 +29,9 @@
   - `infra/kafka.compose.yml`: Kafka, Redis
   - `infra/flink.compose.yml`: Flink 실시간 처리 (웹 화면 127.0.0.1:8081)
   - `infra/airflow.compose.yml`: Airflow + Spark 일 배치 (웹 화면 127.0.0.1:8080)
+- nginx: 설정 원본 `infra/nginx/yeoyu.conf`, 서버 실제 파일 `/etc/nginx/sites-available/yeoyu`(복사본, certbot이 443·리디렉트 추가)
+  - 인증서 Let's Encrypt, 2027-03-19까지, certbot.timer로 자동 갱신 (dry-run 성공). 보안 그룹 80·443 열림 (12/19)
+  - 웹 코드 반영: 서버 `git pull` 후 `sudo systemctl restart subway-web` (Netlify 재배포 불필요)
 - Flink 되돌리기: `sudo docker compose -f infra/flink.compose.yml down && sudo systemctl enable --now subway-stream-consumer`
 - 지연 재계산: `/usr/bin/python3 collector.py --rematch-delays all` (몇 분). 날짜를 여러 개 줄 수도 있다
 - GTX-A 시간표 적재: Mac에서 `scp data/GTX-A_시간표.xlsx subway-collector:~/2026-SSAFY-final/data/` → 서버 `/usr/bin/python3 collector.py --load-gtx-timetable data/GTX-A_시간표.xlsx` (같은 파일은 다시 넣어도 그대로, 새 시간표는 `--valid-from 새날짜`)
@@ -75,7 +79,7 @@
 ## 서버 구성 (결정됨)
 - 인스턴스는 올리지 않고 한 대에서 시간대별로 운영 (README 4.4)
 - Flink가 지금의 Python 처리를 대신하고, Spark는 21:00 배치 때만 띄운다. 컨테이너마다 mem_limit
-- 흐름 (12/19 현재): 수집기 → PostgreSQL → 릴레이(subway-kafka-publisher) → Kafka → Flink → PostgreSQL(arrivals·delays) + Redis → stream-api → 웹
+- 흐름 (12/19 현재): 수집기 → PostgreSQL → 릴레이(subway-kafka-publisher) → Kafka → Flink → PostgreSQL(arrivals·delays) + Redis → stream-api → 웹(5173) → nginx(HTTPS) → 사용자
   - 교체 ① 완료(12/19): Flink가 Redis 실시간 열차 + arrivals·delays를 쓴다. 수집기·지연 처리 프로세스도 아직 같은 값을 쓴다(같은 ID라 중복 없음)
   - 교체 ②(남음): 수집기의 도착 판정·지연 처리 프로세스 끄기 → Flink만. 그다음 수집기 → Kafka 직접 전송
     - 주의: origin_pairing(9호선 등)은 DB의 위치 기록을 거슬러 읽는다. 직접 전송으로 바꾸면 이 기록을 Flink 상태에 둬야 한다
@@ -100,7 +104,8 @@
 ## 해결함 (12/18–19)
 - Airflow + Spark 일 배치 (a362f94, c84635d): 평일 21:00 `delay_stats` = 노선·역·방향·요일·시간대별 7·30일 P50/P90/P95
   - Spark 결과 = PostgreSQL percentile_cont (차이 10⁻¹³ 이하). 12/18 21:00 자동 실행 성공 (2분 13초, 115,511행)
-  - 지금 delay_stats는 12/17·12/18 이틀치뿐 → backfill 필요 (pipelines/batch/README.md)
+  - 12/17은 GTX-A 포함해 다시 계산(115,937행). 11/11~12/15 backfill 진행 중 (12/19, pipelines/batch/README.md)
+  - 주의: 이미 실행 기록이 있는 날짜에 `backfill --reset-dagruns`를 쓰면 스케줄러가 먼저 잡아 충돌 → 그 날짜는 `tasks clear`로
 - 지연 처리 메모리 1.85GB(옛 5번)는 전체 재계산 때 값. 평소 279MB로 정상
 - Flink 실시간 처리 (7307094, a578f14): 서버 교체 ① 완료 (12/19)
   - 12/17 실데이터 재생(위치 690,738건): 도착·지연 82,567건 모두 같음. 4건은 도착 품질 표시만 다름(아래 '지금 풀 문제' 4번), 지연 영향 없음
@@ -109,6 +114,9 @@
   - 짝지은 도착 0 → 하루 약 380건(53%). 중간역은 거의 전부, 지연 중앙값 +6~22초, 5분 넘게 어긋남 1.4~3.1% (12/15~18)
 - 저장소 정리 (1a29692): git에 올라간 __pycache__ 제외, 옛 SQLite 스키마·이전 스크립트 삭제
   - 남은 후보(팀원 확인 후): Windows 실행 파일(*.cmd, scripts/*.ps1, start_web.cmd 제외), docs/4-week-service-plan.md·operations.md
+
+- 공개 주소 (b8744ff): Netlify 크레딧 소진(배포마다 차감, 터널 주소가 바뀔 때마다 재배포)으로 옛 터널을 가리켜 502·530
+  → 서버 nginx + sslip.io + Let's Encrypt HTTPS로 고정 주소. 비용 추가 없음
 
 ## 지금 풀 문제
 1. 공항철도: 검암 출발 운행 제외 중, 나머지 약 5% 어긋남
@@ -121,10 +129,11 @@
 ## 명세 대비 현황 (12/19 코드 대조)
 - 57개 중 완료 13 / 부분 25 / 미착수 19, Must 40개 중 13개 완료 (Flink 반영 전 기준)
 - 필수 스택 남은 것: Django REST, Vue 3, pgvector, HDFS, Elasticsearch. Kafka는 릴레이 경유(직접 전송 남음)
+- 고정 공개 주소(HTTPS) 해결 (12/19)
 
 ## 이후 일정
 - 12/18: Airflow + Spark 일일 배치 ✅
-- 12/19: Flink 교체 ① ✅, GTX-A 시간표 ✅, 저장소 정리 ✅
+- 12/19: Flink 교체 ① ✅, GTX-A 시간표 ✅, 저장소 정리 ✅, 공개 주소(nginx) ✅
 - 12/21 (월): 06:30 이후 Flink 실데이터 확인(실시간 열차 화면, 도착·지연 일치, 메모리) → 교체 ②, Kafka 직접 전송
   - 추천에 P90 "안정 출발" + 과거 날짜로 정시 도착률 재현 (추천 코드는 팀원과 조율)
 - 12/20–22: Django + Vue로 옮기기(팀원과 나눔), pgvector, (선택) Elasticsearch 역 검색·HDFS·AI 에이전트
