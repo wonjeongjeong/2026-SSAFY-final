@@ -29,7 +29,9 @@
   - `infra/flink.compose.yml`: Flink 실시간 처리 (웹 화면 127.0.0.1:8081)
   - `infra/airflow.compose.yml`: Airflow + Spark 일 배치 (웹 화면 127.0.0.1:8080)
 - Flink 되돌리기: `sudo docker compose -f infra/flink.compose.yml down && sudo systemctl enable --now subway-stream-consumer`
-- 지연 재계산: `/usr/bin/python3 collector.py --rematch-delays all` (몇 분)
+- 지연 재계산: `/usr/bin/python3 collector.py --rematch-delays all` (몇 분). 날짜를 여러 개 줄 수도 있다
+- GTX-A 시간표 적재: Mac에서 `scp data/GTX-A_시간표.xlsx subway-collector:~/2026-SSAFY-final/data/` → 서버 `/usr/bin/python3 collector.py --load-gtx-timetable data/GTX-A_시간표.xlsx` (같은 파일은 다시 넣어도 그대로, 새 시간표는 `--valid-from 새날짜`)
+- 서버 `git pull`이 `__pycache__` 때문에 거부되면: `git checkout -- src/__pycache__ src/subway_collect/__pycache__` 후 다시 (1a29692에서 git 추적 제외, 한 번만)
 - 노선별 점검: `/usr/bin/python3 scripts/check_lines.py`
 
 ## 비용 (AWS 무료 플랜 크레딧, 12/15 기준 남은 금액 US$118.37)
@@ -55,11 +57,15 @@
   - 1–8호선: 매일 API로 받음 (timetable)
   - 나머지 표준데이터 xlsx 노선 (static_timetable, direction='*'):
     - 대부분: "같은 숫자 열차번호 + 같은 역 + 같은 종착역"으로 매칭 (terminal_match)
-    - 신분당선·9호선·공항철도: 실시간 번호 ≠ 시간표 번호라서 출발역 기준 짝짓기 (origin_pairing)
+    - 신분당선·9호선·공항철도·GTX-A: 실시간 번호 ≠ 시간표 번호라서 출발역 기준 짝짓기 (origin_pairing)
       - 운행 = 같은 번호·같은 종착역으로 이어진 위치 기록 (종착역이 바뀌거나 4시간 넘게 끊길 때만 나눔 → 공항철도 직통 무정차도 한 운행)
       - 출발역에서 시작한 게 보여야 함. 출발 후 첫 도착역 시각으로 출발역·종착역·급행이 같은 시간표 운행 중 가장 가까운 것과 짝지음
       - 제외: 2등과 60초 안(ambiguous), 출발역 못 봄, 수집 시간대 시작 120초 안에 이미 달리던 열차, 공항철도 검암 출발
       - 한계: 출발역에서 배차 간격의 절반보다 늦게 떠나면 지연이 작게 잡힘
+      - 위치 기록이 DB에 있는 날(지금 12/09~)만 짝지을 수 있다. 그 전 날짜는 Parquet 보관이라 origin_not_observed
+  - GTX-A (`gtx_timetable.py`, 출처 gtx-a.com/trainT.do): 역별 출발 시각만 있음 → 적재 때 한 번만 "출발역 k번째 출발 = 다음 역 k번째 출발"로 편을 묶어 static_timetable에 저장
+    - 편 번호 `GTXA-U1-005` = 구간(U 운정중앙–서울역, S 수서–동탄) + 방향(1 하행, 0 상행) + 순번. 402편, 평일, 시행 2026-11-01
+    - 종착역(서울역·운정중앙·수서·동탄 방향 끝)은 시각이 없어 제외. 출발 시각 기준이라 연신내처럼 정차 시간만큼 지연이 작게(−30초) 잡힘
   - 노선별로 기준일(valid_from)이 가장 최신인 시간표만 쓴다
 - 주요 코드: `src/subway_collect/derive.py`, `standard_timetable.py`, `stream_state.py`, `db.py`
   - Flink 작업 `pipelines/streaming/flink/yeoyu_stream.py`: derive.py·stream_state.py를 가져다 쓰기만 한다 (규칙을 고치면 Flink에도 그대로 적용)
@@ -97,17 +103,20 @@
   - 지금 delay_stats는 12/17·12/18 이틀치뿐 → backfill 필요 (pipelines/batch/README.md)
 - 지연 처리 메모리 1.85GB(옛 5번)는 전체 재계산 때 값. 평소 279MB로 정상
 - Flink 실시간 처리 (7307094, a578f14): 서버 교체 ① 완료 (12/19)
-  - 12/17 실데이터 재생(위치 690,738건): 도착·지연 82,567건 모두 같음. 4건은 도착 품질 표시만 다름(아래 '지금 풀 문제' 5번), 지연 영향 없음
+  - 12/17 실데이터 재생(위치 690,738건): 도착·지연 82,567건 모두 같음. 4건은 도착 품질 표시만 다름(아래 '지금 풀 문제' 4번), 지연 영향 없음
   - Mac 시험: Kafka→Flink 결과가 기존 코드와 같음, 재시작해도 오프셋을 이어받음
+- GTX-A 시간표 없음(옛 2번) → GTX-A 공식 시간표 적재 + origin_pairing (c8b67aa, 서버 적재·12/09~18 재계산 완료)
+  - 짝지은 도착 0 → 하루 약 380건(53%). 중간역은 거의 전부, 지연 중앙값 +6~22초, 5분 넘게 어긋남 1.4~3.1% (12/15~18)
+- 저장소 정리 (1a29692): git에 올라간 __pycache__ 제외, 옛 SQLite 스키마·이전 스크립트 삭제
+  - 남은 후보(팀원 확인 후): Windows 실행 파일(*.cmd, scripts/*.ps1, start_web.cmd 제외), docs/4-week-service-plan.md·operations.md
 
 ## 지금 풀 문제
 1. 공항철도: 검암 출발 운행 제외 중, 나머지 약 5% 어긋남
-2. GTX-A: 시간표 없음 → 지연 계산 제외 (화면에 "지연 정보 없음")
-3. 표준데이터 적재 때 번호가 겹치는 운행을 건너뜀 (skipped_number_clash) → 건수 확인 후 재적재 여부 결정
-4. stream-api 30일 집계에서 shm 오류 → 추천이 `delay_stats`를 읽게 바꾸기 (services/web = 팀원 영역, 팀원에게 전달)
-5. `reclassify_arrivals`가 '나중에 수집된' 위치까지 봐서 first_seen을 event_observation으로 바꿈 (12/17 4건, 지연 영향 없음). Flink는 고침
-6. web 테스트 4개 실패 (`services/web/prediction.py` 180초 조건, 팀원 영역)
-7. (급하지 않음) 디스크 남은 정리: 옛 백업 1.8GB, vscode-server 옛 버전 약 2GB
+2. 표준데이터 적재 때 번호가 겹치는 운행을 건너뜀 (skipped_number_clash) → 건수 확인 후 재적재 여부 결정
+3. stream-api 30일 집계에서 shm 오류 → 추천이 `delay_stats`를 읽게 바꾸기 (services/web = 팀원 영역, 팀원에게 전달)
+4. `reclassify_arrivals`가 '나중에 수집된' 위치까지 봐서 first_seen을 event_observation으로 바꿈 (12/17 4건, 지연 영향 없음). Flink는 고침
+5. web 테스트 4개 실패 (`services/web/prediction.py` 180초 조건, 팀원 영역)
+6. (급하지 않음) 디스크 남은 정리: 옛 백업 1.8GB, vscode-server 옛 버전 약 2GB
 
 ## 명세 대비 현황 (12/19 코드 대조)
 - 57개 중 완료 13 / 부분 25 / 미착수 19, Must 40개 중 13개 완료 (Flink 반영 전 기준)
@@ -115,7 +124,7 @@
 
 ## 이후 일정
 - 12/18: Airflow + Spark 일일 배치 ✅
-- 12/19: Flink 교체 ① ✅
+- 12/19: Flink 교체 ① ✅, GTX-A 시간표 ✅, 저장소 정리 ✅
 - 12/21 (월): 06:30 이후 Flink 실데이터 확인(실시간 열차 화면, 도착·지연 일치, 메모리) → 교체 ②, Kafka 직접 전송
   - 추천에 P90 "안정 출발" + 과거 날짜로 정시 도착률 재현 (추천 코드는 팀원과 조율)
 - 12/20–22: Django + Vue로 옮기기(팀원과 나눔), pgvector, (선택) Elasticsearch 역 검색·HDFS·AI 에이전트
