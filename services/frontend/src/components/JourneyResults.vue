@@ -6,7 +6,7 @@ const props = defineProps({
   originName: String, destinationName: String, network: Object, busy: Boolean, updateNote: String,
   tripSession: Object, tripError: String, timeMode: { type: String, default: 'arrive' },
 });
-const emit = defineEmits(['select-category', 'select-trip', 'refresh', 'start-trip', 'stop-trip', 'advance-trip']);
+const emit = defineEmits(['select-category', 'select-trip', 'refresh', 'start-trip', 'stop-trip', 'advance-trip', 'close']);
 // 출발 시각 기준에는 목표 도착이 없어 '늦은 출발'·'여유 있는 출발' 탭을 두지 않는다
 const labels = computed(() => (props.timeMode === 'depart'
   ? { fastest: '최소 시간', fewest: '최소 환승' }
@@ -54,7 +54,7 @@ function feedNote(session) {
 
 <template>
   <section class="results-section" aria-labelledby="result-title">
-    <div class="results-heading"><div><h2 id="result-title">검색 결과</h2></div><span id="result-meta">{{ result ? `${time(result.as_of)} 기준 · 15초마다 갱신` : '출발 · 도착 · 환승 정보' }}</span></div>
+    <div class="results-heading"><div><h2 id="result-title">검색 결과</h2></div><button type="button" class="results-close" aria-label="검색 결과 닫기" @click="emit('close')">×</button><span id="result-meta">{{ result ? `${time(result.as_of)} 기준 · 15초마다 갱신` : '출발 · 도착 · 환승 정보' }}</span></div>
     <div id="live-status" class="live-status"><i :class="{ 'is-muted': !result?.live?.used_anchors }"></i><span>{{ result ? (result.live.used_anchors ? '실시간 도착정보 반영' : result.routes?.fastest?.some(trip => trip.historical_legs) ? '시간표·과거 지연 반영' : '실제 시간표 기준') + (result.live.collected_at ? ` · ${time(result.live.collected_at)} 수신` : '') : '실제 시간표와 현재 도착정보를 확인합니다.' }}<small v-if="liveNote" class="live-note">{{ liveNote }}</small></span><button v-if="result" type="button" @click="emit('refresh')">지금 갱신 ↻</button></div>
     <p id="update-note" class="update-note" aria-live="polite">{{ updateNote }}</p>
     <div id="results" :aria-busy="busy">

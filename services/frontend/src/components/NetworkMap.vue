@@ -128,7 +128,12 @@ function chooseMenu(action) {
 }
 const menuStation = computed(() => props.network?.stations.find((station) => station.id === menu.value?.id));
 watch([zoom, center], () => { menu.value = null; });
-watch(() => props.network, (network) => { if (network) center.value = { x: network.map.width / 2, y: network.map.height / 2 }; }, { immediate: true });
+// 처음 화면: 19개 노선 전체 대신 서울 도심(2호선 순환선)에 맞춰 확대. '전체' 버튼은 노선도 전체로
+watch(() => props.network, (network) => {
+  if (!network) return;
+  const ring = network.lines.find((line) => line.id === '2')?.stations || [];
+  if (ring.length) fitStations(ring); else center.value = { x: network.map.width / 2, y: network.map.height / 2 };
+}, { immediate: true });
 // 새 경로가 보이면 그 경로에 맞춰 확대. 15초 갱신으로 같은 경로가 다시 오면 그대로 둔다(사용자가 옮긴 지도 유지)
 const routeKey = computed(() => (props.trip?.legs || []).map((leg) => `${leg.line_id}:${leg.stations.join('>')}`).join('|'));
 watch(routeKey, (key) => {

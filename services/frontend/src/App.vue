@@ -22,12 +22,15 @@ const state = reactive({
   // safetyMinutes: '여유 있는 출발' 탭의 도착 여유. 화면에서 고르지 않고 5분 고정 (탭이 여유 여부를 고르는 역할)
   safetyMinutes: 5, transferExtraMinutes: 2, skipTrains: 0, maxTransfers: 3, transferOverrides: {},
   result: null, busy: false, searching: false, formError: '', updateNote: '', category: defaultCategory('arrive'), selectedKey: null,
-  hasSearched: false, observations: [], collectorData: null, collectorStatus: '연결 중…', collectorError: '',
+  // resultsOpen: PC에서 결과 패널(검색 조건 옆 카드)을 펼쳤는지. 검색하면 열리고 ✕로 닫는다
+  hasSearched: false, resultsOpen: false, observations: [], collectorData: null, collectorStatus: '연결 중…', collectorError: '',
   tripSession: null, tripBusy: false, tripError: '', toast: '',
 });
 const aboutDialog = ref(null);
 const timetableDialog = ref(null);
 const resultsSection = ref(null);
+// 결과 패널은 검색을 시작한 뒤에만 보인다 (검색 전에는 검색 조건 + 노선도만)
+const showResults = computed(() => state.resultsOpen && (state.hasSearched || Boolean(state.result)));
 let requestNumber = 0, refreshTimer, collectorTimer, toastTimer;
 let searchController = null;
 
@@ -124,6 +127,7 @@ async function search({ scroll = false } = {}) {
   if (scroll) scrollToResults();
   state.formError = '';
   state.hasSearched = true;
+  if (scroll) state.resultsOpen = true;
   const request = ++requestNumber;
   const controller = new AbortController();
   searchController = controller;
@@ -258,9 +262,10 @@ onUnmounted(() => {
 
 <template>
   <SiteHeader />
-  <main>
+  <!-- PC: 왼쪽 검색 조건 | (검색 후) 결과 패널 | 남은 화면 전체 노선도. 휴대폰: 위에서 아래로 쌓는다 -->
+  <main class="app-shell" :class="{ 'has-results': showResults }">
     <IntroBanner />
-    <div class="workspace">
+    <div class="panel-search">
       <PlannerSidebar :network="state.network" :origin="state.origin" :destination="state.destination" :deadline="state.deadline" :time-mode="state.timeMode"
         :max-transfers="state.maxTransfers"
         :transfer-extra-minutes="state.transferExtraMinutes" :skip-trains="state.skipTrains" :transfer-overrides="state.transferOverrides"
@@ -268,19 +273,24 @@ onUnmounted(() => {
         @update:max-transfers="state.maxTransfers = $event; invalidate()" @update:transfer-extra-minutes="state.transferExtraMinutes = $event; invalidate()"
         @update:skip-trains="state.skipTrains = $event; invalidate()" @update:transfer-overrides="state.transferOverrides = $event; invalidate()"
         @set-deadline="setDeadlineAfter" @update:time-mode="setTimeMode" @search="search" @toast="notify" />
-      <div class="content-column">
+      <button v-if="state.result && !state.resultsOpen" type="button" class="reopen-results" @click="state.resultsOpen = true">검색 결과 다시 보기 <span aria-hidden="true">›</span></button>
+    </div>
+    <div v-show="showResults" class="panel-results">
         <JourneyResults ref="resultsSection" :result="state.result" :routes="routes" :category="state.category" :selected-key="state.selectedKey" :time-mode="state.timeMode"
           :origin-name="originName" :destination-name="destinationName" :network="state.network" :busy="state.busy"
           :update-note="state.updateNote" :trip-session="state.tripSession" :trip-error="state.tripError" @select-category="chooseCategory"
-          @select-trip="selectTrip" @refresh="refreshNow" @start-trip="startTrip" @stop-trip="stopTrip" @advance-trip="advanceTrip" />
-      </div>
+          @select-trip="selectTrip" @refresh="refreshNow" @start-trip="startTrip" @stop-trip="stopTrip" @advance-trip="advanceTrip" @close="state.resultsOpen = false" />
     </div>
-    <!-- 노선도는 화면 전체 너비로 크게 (결과 단 안에 있을 때보다 PC에서 약 1.3~1.6배) -->
-    <NetworkMap :network="state.network" :origin="state.origin" :destination="state.destination" :trip="selectedTrip"
-      :observations="state.observations" @select-station="selectStation" @show-timetable="timetableDialog?.open($event)" @reset-selection="resetSelection" />
+    <div class="map-pane">
+      <NetworkMap :network="state.network" :origin="state.origin" :destination="state.destination" :trip="selectedTrip"
+        :observations="state.observations" @select-station="selectStation" @show-timetable="timetableDialog?.open($event)" @reset-selection="resetSelection" />
+    </div>
+  </main>
+  <!-- 운행 데이터·꼬리말은 PC에서 앱 화면 아래(스크롤하면 보임) -->
+  <div class="page-extras">
     <CollectorPanel :data="state.collectorData" :status="state.collectorStatus" :error="state.collectorError" :network="state.network" />
     <SiteFooter @open-about="aboutDialog?.open()" />
-  </main>
+  </div>
   <MethodDialog ref="aboutDialog" />
   <StationTimetable ref="timetableDialog" :network="state.network" @select-station="selectStation" />
   <ToastNotice :message="state.toast" />
