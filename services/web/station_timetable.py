@@ -2,8 +2,10 @@
 
 방향 이름은 상행/하행 대신 '다음 역 방면'으로 쓴다 (노선마다 0/1의 뜻이 달라 틀릴 수 있어서). 행선지는 열차마다 표시.
 """
+from bisect import bisect_left, bisect_right
 from collections import defaultdict
 from datetime import datetime, timedelta
+from functools import lru_cache
 
 from timetable_data import KST, STATIONS, LINES, base_runs
 from prediction import apply_live
@@ -16,17 +18,42 @@ BASIS_LABEL = {'live_eta': '실시간', 'live_position': '실시간', 'live_proj
                'historical_average': '평소 지연 반영', 'timetable': '시간표'}
 
 
+def build_index(runs):
+    """역별 시간표 목록: 역 → 그 역에서 탈 수 있는 (출발 시각, 운행) 목록을 시각 순으로. 시간표를 읽을 때 한 번만 만든다."""
+    index = defaultdict(list)
+    for run in runs:
+        for i, stop in enumerate(run['stops'][:-1]):   # 종착역은 탈 수 없어서 뺀다
+            if stop['can_board']: index[stop['station']].append((stop['departure'], id(run), run))
+    for rows in index.values(): rows.sort(key=lambda row: row[:2])
+    return {station: ([row[0] for row in rows], [row[2] for row in rows]) for station, rows in index.items()}
+
+
+@lru_cache(maxsize=4)
+def day_index(day_text):
+    # base_runs와 같은 운행일 단위로 캐시 (base_runs도 캐시라 같은 운행 객체를 가리킨다)
+    return build_index(base_runs(day_text)[0])
+
+
+def nearby_runs(index, station, low, high):
+    """그 역에서 low~high 사이에 떠나는 운행만 (시각 목록에서 이분 탐색)."""
+    times, runs = index.get(station, ([], []))
+    return runs[bisect_left(times, low):bisect_right(times, high)]
+
+
 def station_timetable(station, now=None, runs=None, feed=None, minutes=WINDOW_MINUTES):
     if station not in STATIONS: raise ValueError('역을 목록에서 선택해 주세요.')
     now = now or datetime.now(KST)
     start, end = now.timestamp() - 60, (now + timedelta(minutes=minutes)).timestamp()
+    # 이 역에서 탈 수 있고(종착이 아님) 시간 안에 떠나는 운행만 실시간 보정 (앞뒤 20분 여유: 지연으로 들어오는 열차)
+    low, high = start - 1200, end + 1200
     if runs is None:
         # 운행일은 새벽 6시 전이면 전날 (자정 넘은 막차), 그 시각의 첫차를 위해 오늘 것도 본다
         days = {(now - timedelta(days=1 if now.hour < 6 else 0)).date(), now.date()}
-        runs = [run for day in sorted(days) for run in base_runs(day.isoformat())[0]]
-    # 이 역에서 탈 수 있고(종착이 아님) 시간 안에 떠나는 운행만 실시간 보정 (앞뒤 20분 여유: 지연으로 들어오는 열차)
-    nearby = [run for run in runs if any(s['station'] == station and s['can_board'] and i < len(run['stops']) - 1
-                                         and start - 1200 <= s['departure'] <= end + 1200 for i, s in enumerate(run['stops']))]
+        indexes = [day_index(day.isoformat()) for day in sorted(days)]
+    else:
+        indexes = [build_index(runs)]   # 테스트처럼 운행을 직접 줄 때
+    # 한 운행이 이 역을 두 번 지나도(순환선) 한 번만
+    nearby = list({id(run): run for index in indexes for run in nearby_runs(index, station, low, high)}.values())
     if feed is None: feed = live_snapshot()
     predicted, stats = apply_live(nearby, feed, now)
     groups = defaultdict(list)
