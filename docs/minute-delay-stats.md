@@ -41,3 +41,13 @@
 - EC2 Spark 이미지에서 같은 요일 08:05/08:40을 독립 평균내는 회귀 테스트 통과. 기존 시간 단위 집계도 별도로 유지됨을 검증했다.
 
 `services/web/test_minute_prediction.py`, `services/web/test_live_minute_snapshot.py`, `tests/test_minute_history.py`, `tests/test_batch_jobs.py`, `tests/test_minute_stats_spark.py`가 관련 검증이다.
+
+## 운영 적용 결과
+
+- EC2에 기능 커밋 `e9deee7`과 노선 이름 변환 수정 `4cf85c3`을 반영하고 stream API·웹을 재시작했다. 수집기는 계속 실행 중이다.
+- 월요일 스냅샷: 분별 통계 63,008건, 약 4.57MB, 조회 약 0.37초. 화요일: 62,264건, 약 4.54MB, 약 0.26초. 단일 요청 측정값이며 성능 보장은 아니다.
+- 실시간 수집 시간 밖(`available=false`)에도 `historical_ready=true`, `historical_resolution=scheduled_minute`와 통계가 전달됨을 확인했다.
+- 2026-12-22 08:00 출발, 녹번→역삼 실제 API 검색은 약 4.1초에 정상 응답했다. 두 구간 모두 `historical_average`가 적용되고 실시간 관측은 0건이었다. 이는 미래 운행의 실제 도착 검증이 아니라 코드·데이터 연결 검증이다.
+- 최초 재집계 통계 465,605행을 Parquet로 보관하고 `s3://yeoyu-archive-2026/archive/delay_stats_minute/date=2026-12-20/delay_stats_minute.parquet`에 새 객체로 업로드했다(약 5.35MB). 기존 원본 객체는 변경하지 않았다.
+- 공개 HTTPS 페이지, health API, 새 프론트 번들이 HTTP 200으로 응답함을 확인했다.
+- 기존 실시간 보정 테스트 4건은 변경 전부터 실패하며 이 작업에서 유지한 3분 차이 임계값과 관련돼 있다. 분 단위 집계·조회 테스트 및 EC2 Spark 회귀 테스트는 통과했다.
