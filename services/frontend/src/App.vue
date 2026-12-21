@@ -24,6 +24,7 @@ const state = reactive({
 const aboutDialog = ref(null);
 const resultsSection = ref(null);
 let requestNumber = 0, refreshTimer, collectorTimer, toastTimer;
+let searchController = null;
 
 const stationById = computed(() => new Map((state.network?.stations || []).map((station) => [station.id, station])));
 const originName = computed(() => stationById.value.get(state.origin)?.name || '출발역');
@@ -46,6 +47,10 @@ function notify(message) {
 function invalidate() {
   if (state.tripSession) return;
   requestNumber += 1;
+  searchController?.abort();
+  searchController = null;
+  state.busy = false;
+  state.hasSearched = false;
   state.result = null;
   state.selectedKey = null;
   state.updateNote = '';
@@ -101,6 +106,8 @@ async function search({ scroll = false } = {}) {
   state.formError = '';
   state.hasSearched = true;
   const request = ++requestNumber;
+  const controller = new AbortController();
+  searchController = controller;
   const params = {
     origin: state.origin, destination: state.destination, deadline: state.deadline,
     allow_transfer: state.allowTransfer, safety_minutes: Number(state.safetyMinutes),
@@ -109,7 +116,7 @@ async function search({ scroll = false } = {}) {
     transfer_overrides: state.transferOverrides,
   };
   try {
-    const response = await fetch('/api/recommendations', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(params) });
+    const response = await fetch('/api/recommendations', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(params), signal: controller.signal });
     const result = await response.json();
     if (request !== requestNumber) return;
     if (!response.ok) throw new Error(result.error || '계산에 실패했습니다.');
@@ -127,7 +134,10 @@ async function search({ scroll = false } = {}) {
     state.formError = error.message;
     if (state.result) state.updateNote = '갱신 실패 · 이전 계산 결과를 표시합니다.';
   } finally {
-    if (request === requestNumber) state.busy = false;
+    if (request === requestNumber) {
+      state.busy = false;
+      searchController = null;
+    }
   }
 }
 
@@ -217,6 +227,8 @@ onMounted(async () => {
   } catch (error) { state.formError = error.message; }
 });
 onUnmounted(() => {
+  requestNumber += 1;
+  searchController?.abort();
   window.clearInterval(refreshTimer); window.clearInterval(collectorTimer); window.clearTimeout(toastTimer);
   document.removeEventListener('visibilitychange', onVisibility);
 });
