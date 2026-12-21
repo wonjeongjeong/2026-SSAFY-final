@@ -97,13 +97,13 @@ function applyOverride() {
 <template>
   <aside class="sidebar" id="planner">
     <section class="planner-card">
-      <div class="card-heading"><span class="section-number">01</span><h2>언제, 어디로 가시나요?</h2></div>
+      <div class="card-heading"><span class="section-number">01</span><h2>검색 조건</h2></div>
       <form id="planner-form" @submit.prevent="emit('search', { scroll: true })">
         <div class="station-fields">
           <div class="station-rail"><i></i><span></span><i></i></div>
           <div class="station-inputs">
             <div v-for="which in ['origin', 'destination']" :key="which" class="station-field">
-              <label :for="which">{{ which === 'origin' ? '출발역 승강장' : '도착역 승강장' }}</label>
+              <label :for="which">{{ which === 'origin' ? '출발역' : '도착역' }}</label>
               <div class="autocomplete">
                 <input :id="which" :value="queries[which]" autocomplete="off" role="combobox" aria-autocomplete="list"
                   :aria-controls="`${which}-options`" :aria-expanded="activeField === which"
@@ -128,7 +128,7 @@ function applyOverride() {
         <div class="time-mode" role="group" aria-label="시각 기준">
           <button v-for="mode in ['arrive', 'depart']" :key="mode" type="button" :class="{ active: timeMode === mode }" :aria-pressed="timeMode === mode"
             @click="emit('update:timeMode', mode)">{{ mode === 'arrive' ? '도착 시각 기준' : '출발 시각 기준' }}</button></div>
-        <label class="field-label" for="deadline"><span class="label-icon">◷</span>{{ timeMode === 'depart' ? '언제 출발할까요?' : '도착역에 언제까지 도착할까요?' }}</label>
+        <label class="field-label" for="deadline"><span class="label-icon" aria-hidden="true">◷</span>{{ timeMode === 'depart' ? '출발 시각' : '도착할 시각' }}</label>
         <!-- 출발 기준은 지난 시각도 허용(서버가 '지금 출발'로 계산)해서 min을 두지 않는다 -->
         <input id="deadline" type="datetime-local" class="date-input" required :value="deadline" :min="timeMode === 'depart' ? undefined : deadlineBound(0)" :max="deadlineBound(LIMIT_DAYS)"
           @focus="$forceUpdate()" @input="emit('update:deadline', $event.target.value)">
@@ -142,11 +142,11 @@ function applyOverride() {
         <p v-if="formError" id="form-error" class="form-error" role="alert">{{ formError }}</p>
         <button type="submit" class="search-button" id="search-button" :class="{ 'is-searching': searching }" :disabled="!network || searching || weekend" :aria-busy="searching">
           <template v-if="searching">경로를 찾는 중…<span class="button-spinner" aria-hidden="true"></span></template>
-          <template v-else>실제 열차로 경로 찾기 <span>↗</span></template></button>
+          <template v-else>경로 검색 <span aria-hidden="true">→</span></template></button>
       </form>
-      <p class="form-footnote">출발역 승강장에 지금 도착해 있는 조건으로 계산합니다.</p>
+      <p class="form-footnote">승강장 기준입니다. 역까지 이동하는 시간은 별도로 고려해 주세요.</p>
     </section>
-    <details class="simulation-settings" open><summary><span>⌘</span> 환승과 혼잡 대기 조건</summary><div class="simulation-body">
+    <details class="simulation-settings"><summary><span aria-hidden="true">＋</span> 환승 · 대기 설정</summary><div class="simulation-body">
       <label class="setting-label" for="transfer-extra">환승 이동 후 추가 여유<select id="transfer-extra" :value="transferExtraMinutes" @change="emit('update:transferExtraMinutes', Number($event.target.value))"><option value="0">0분</option><option value="1">1분</option><option value="2">2분</option><option value="3">3분</option><option value="5">5분</option></select></label>
       <p>공식 최단 환승시간 또는 명시한 가정에 더합니다. 모든 탑승에 승차 여유 30초를 둡니다.</p>
       <label class="setting-label" for="skip-trains">혼잡으로 열차를 보내는 경우<select id="skip-trains" :value="skipTrains" @change="emit('update:skipTrains', Number($event.target.value))"><option value="0">바로 탑승 가정</option><option value="1">각 탑승에서 1대 보냄</option><option value="2">각 탑승에서 2대 보냄</option></select></label>

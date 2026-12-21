@@ -1,3 +1,6 @@
 <template>
-<section class="intro"><div><p class="eyebrow">RIGHT TRAIN, RIGHT TIME</p><h1>어떤 길로 가야,<br class="mobile-break"> 제시간에 도착할까요?</h1><p class="intro-copy">지금 오는 열차와 환승을 연결해, 여러 경로와 나의 출발 시각을 비교하세요.</p></div><div class="intro-note"><span>↗</span><p>빠른 도착부터 여유 있는 출발까지.<br>운행이 바뀌면 경로도 새롭게.</p></div></section>
+<section class="intro" aria-labelledby="page-title">
+  <div><p class="eyebrow">수도권 지하철</p><h1 id="page-title">경로 검색</h1><p class="intro-copy">출발역과 도착역을 선택하고, 출발 또는 도착 시각을 설정하세요.</p></div>
+  <div class="service-summary"><span class="service-summary-icon" aria-hidden="true">◷</span><div><strong>시간표 · 실시간 도착정보</strong><p>환승 이동시간과 대기시간 반영</p></div></div>
+</section>
 </template>

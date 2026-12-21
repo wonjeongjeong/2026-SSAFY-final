@@ -9,8 +9,8 @@ const props = defineProps({
 const emit = defineEmits(['select-category', 'select-trip', 'refresh', 'start-trip', 'stop-trip', 'advance-trip']);
 // 출발 시각 기준에는 목표 도착이 없어 '늦은 출발'·'여유 있는 출발' 탭을 두지 않는다
 const labels = computed(() => (props.timeMode === 'depart'
-  ? { fastest: '가장 빠른 도착', fewest: '환승 적은 경로' }
-  : { fastest: '지금 출발 · 빠른 도착', latest: '목표에 맞춘 늦은 출발', recommended: '여유 있는 출발', fewest: '환승 적은 경로' }));
+  ? { fastest: '최소 시간', fewest: '최소 환승' }
+  : { fastest: '최소 시간', latest: '마감에 맞춰 출발', recommended: '도착 여유 적용', fewest: '최소 환승' }));
 const late = computed(() => ['latest', 'recommended'].includes(props.category));
 const selectedTrip = computed(() => props.routes.find((trip) => trip.route_key === props.selectedKey) || null);
 const lineName = (id) => props.network?.lines.find((line) => line.id === id)?.name || id;
@@ -26,8 +26,8 @@ const arrival = (value) => value ? time(Math.ceil(Date.parse(value) / 60_000) * 
 const tabNote = computed(() => {
   const deadline = props.result?.deadline ? time(props.result.deadline) : '', safety = props.result?.safety_minutes;
   if (props.timeMode === 'depart' || !deadline) return '';
-  if (props.category === 'latest') return `여유 없이 목표 ${deadline}에 맞춘 경로예요.${safety ? ` 도착 여유 ${safety}분은 '여유 있는 출발' 탭에 적용돼요.` : ''}`;
-  if (props.category === 'recommended') return safety ? `목표 ${deadline}보다 ${safety}분 이상 일찍 도착하는 경로예요.` : `도착 여유를 0분으로 골라 '목표에 맞춘 늦은 출발'과 같아요.`;
+  if (props.category === 'latest') return `${deadline}까지 도착할 수 있는 가장 늦은 출발 시각입니다.${safety ? ` 도착 여유 ${safety}분은 ‘도착 여유 적용’ 탭에서 반영합니다.` : ''}`;
+  if (props.category === 'recommended') return safety ? `${deadline}보다 ${safety}분 이상 일찍 도착하는 조건입니다.` : '도착 여유가 0분으로 설정되어 마감에 맞춰 출발하는 경로와 같습니다.';
   return '';
 });
 const date = (value) => value ? new Intl.DateTimeFormat('ko-KR', { timeZone: 'Asia/Seoul', month: 'short', day: 'numeric' }).format(new Date(value)) : '';
@@ -50,12 +50,12 @@ function feedNote(session) {
 
 <template>
   <section class="results-section" aria-labelledby="result-title">
-    <div class="results-heading"><div><span class="section-number">02</span><h2 id="result-title">지금, 어떤 열차를 탈까요?</h2></div><span id="result-meta">{{ result ? `${time(result.as_of)} 계산 · 15초마다 자동 갱신` : '여러 경로를 비교합니다' }}</span></div>
+    <div class="results-heading"><div><span class="section-number">02</span><h2 id="result-title">검색 결과</h2></div><span id="result-meta">{{ result ? `${time(result.as_of)} 기준 · 15초마다 갱신` : '출발 · 도착 · 환승 정보' }}</span></div>
     <div id="live-status" class="live-status"><i :class="{ 'is-muted': !result?.live?.used_anchors }"></i><span>{{ result ? (result.live.used_anchors ? '실시간 도착정보 반영' : '실제 시간표 기준') + (result.live.collected_at ? ` · ${time(result.live.collected_at)} 수신` : '') : '실제 시간표와 현재 도착정보를 확인합니다.' }}</span><button v-if="result" type="button" @click="emit('refresh')">지금 갱신 ↻</button></div>
     <p id="update-note" class="update-note" aria-live="polite">{{ updateNote }}</p>
     <div id="results" :aria-busy="busy">
-      <div v-if="busy && !result" class="search-progress"><span class="spinner"></span><div><b>시간표와 현재 운행을 연결하고 있습니다.</b><p>일반·급행·행선지·환승시간을 확인해 여러 경로를 비교합니다.</p></div></div>
-      <div v-else-if="!result" class="empty-state"><span>↗</span><div><h3>언제까지 도착할까요?</h3><p>실제 시간표와 현재 도착예정 정보를 이용해 여러 경로를 비교합니다.</p></div></div>
+      <div v-if="busy && !result" class="search-progress"><span class="spinner"></span><div><b>경로 검색 중</b><p>열차 시간표와 환승 가능 여부를 확인하고 있습니다.</p></div></div>
+      <div v-else-if="!result" class="empty-state"><span aria-hidden="true">◷</span><div><h3>경로를 검색해 주세요</h3><p>출발역·도착역과 시각을 설정하면 검색 결과가 표시됩니다.</p></div></div>
       <template v-else>
         <div v-if="result.warnings.some((warning) => !warning.startsWith('시간표 미확보'))" class="calculation-notice"><p v-for="warning in result.warnings.filter((item) => !item.startsWith('시간표 미확보'))" :key="warning">{{ warning }}</p></div>
         <p v-if="result.status === 'unreachable'" class="form-error">현재 계산에서 목표 시각을 맞추는 열차 조합을 찾지 못했습니다. 지금 출발 기준의 빠른 도착 대안을 확인하세요.</p>

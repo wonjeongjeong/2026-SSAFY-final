@@ -10,7 +10,7 @@ const trainType = (train) => ({ '0': '일반', '1': '급행', '7': '특급' })[t
 
 <template>
   <details class="collector-card">
-    <summary class="collector-heading"><div><p class="eyebrow">DATA STATUS</p><h2 id="collector-title">최근 수집 내역 보기</h2></div><span id="collector-status">{{ status }}</span></summary>
+    <summary class="collector-heading"><div><p class="eyebrow">운행 데이터</p><h2 id="collector-title">최근 수집 내역</h2></div><span id="collector-status">{{ status }}</span></summary>
     <p class="collector-note">지도 열차는 수집기의 최근 저장 위치이며 오래된 관측은 흐리게 표시합니다. 경로 계산은 검색 시 별도로 최신 도착예정 정보를 조회합니다.</p>
     <p v-if="error" class="collector-note">{{ error }}</p>
     <div v-if="data?.available" id="collector-lines"><div class="collection-table"><table><thead><tr><th>노선</th><th>어제 퇴근<br><small>17:30–20:30</small></th><th>오늘 출근<br><small>06:30–09:30</small></th><th>최근 수집 / 열차</th></tr></thead>

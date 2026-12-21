@@ -140,10 +140,10 @@ watch(routeKey, (key) => {
 
 <template>
   <section class="map-card" id="map-section" aria-labelledby="map-title">
-    <div class="map-header"><div><div class="map-kicker">CAPITAL AREA · 19 LINES</div><h2 id="map-title">선택한 경로를 지도에서</h2></div>
+    <div class="map-header"><div><div class="map-kicker">수도권 · {{ network?.lines.length || 19 }}개 노선</div><h2 id="map-title">노선도</h2></div>
       <div id="line-filters" class="map-header-right" role="group" aria-label="노선별 확대 보기"><button type="button" class="all-lines" :aria-pressed="!focusLine" @click="focus(null)">전체</button><button v-for="line in network?.lines || []" :key="line.id" type="button" :aria-pressed="focusLine === line.id" :aria-label="`${line.name} 전체 보기`" :title="`${line.name} · ${line.station_count}개 역`" :style="{ '--line-color': line.color, '--line-text': line.text_color || '#ffffff' }" @click="focus(line.id)">{{ lineLabel(line.id) }}</button></div>
     </div>
-    <div class="map-toolbar"><span class="map-hint">역을 누르면 출발지·도착지 선택과 시간표를 볼 수 있어요</span><button class="text-button" id="reset-selection" type="button" @click="$emit('reset-selection')">선택 초기화 ↺</button></div>
+    <div class="map-toolbar"><span class="map-hint">역 선택 → 출발·도착 지정 또는 시간표 확인</span><button class="text-button" id="reset-selection" type="button" @click="$emit('reset-selection')">선택 초기화 ↺</button></div>
     <div class="map-viewport" id="map-viewport"><svg ref="svg" id="subway-map" :class="{ 'has-route': trip, 'line-focus': focusLine, 'just-dragged': justDragged }" :viewBox="viewBox" role="img" aria-labelledby="svg-title svg-desc" @click="openMenu($event)" @keydown.enter="openMenu($event)" @keydown.space.prevent="openMenu($event)" @wheel.prevent="zoomBy($event.deltaY < 0 ? 1.08 : 1 / 1.08)" @pointerdown="pointerDown" @pointermove="pointerMove" @pointerup="pointerUp" @pointercancel="pointerUp">
       <title id="svg-title">수도권 지하철 19개 노선 전체 노선도</title><desc id="svg-desc">노선 번호를 누르면 해당 노선 전체를 확대합니다. 역을 누르면 출발지·도착지로 고르거나 그 역의 열차 시간표를 볼 수 있습니다.</desc>
       <g id="base-lines"><template v-for="line in network?.lines || []" :key="line.id"><polyline v-for="(path, index) in line.paths" :key="`${line.id}-${index}`" class="base-line" :class="{ 'is-muted': focusLine && focusLine !== line.id }" :data-line="line.id" :stroke="line.color" :points="pointString(path)"/><polyline v-for="(path, index) in expressLines.has(line.id) ? line.paths : []" :key="`express-${line.id}-${index}`" class="base-line express-center" :data-line="line.id" stroke="#fff" :points="pointString(path)"/></template></g>
