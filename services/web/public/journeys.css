@@ -63,3 +63,6 @@
 @media(max-width:780px){.results-heading h2{font-size:18px}.live-status{font-size:10px;padding:10px}.journey-tabs{gap:5px}.journey-tabs button{font-size:10px;padding:9px}.journey-options{grid-template-columns:1fr}.itinerary{padding:17px}.ride-event{gap:12px}.ride-content{padding-left:12px}.ride-time{font-size:14px}.transfer-event{padding-left:42px}.option-top{font-size:11px}.map-card{margin-top:20px}.collector-heading{gap:12px}.collector-heading #collector-status{font-size:10px}.trip-panel{padding:13px}.trip-arrival strong{font-size:27px}.trip-actions button{flex:1}}
 @media(prefers-reduced-motion:reduce){.spinner{animation:none}}
 @media(max-width:780px){.intro h1{font-size:26px}.intro .mobile-break{display:block}.sidebar{display:flex;flex-direction:column}}
+
+/* 탭 기준 안내 (늦은 출발 탭은 여유 미적용 등) */
+.tab-note { margin: -4px 0 12px; color: #5f6f68; font-size: 13px; line-height: 1.5; }
