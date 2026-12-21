@@ -3,7 +3,7 @@ import { computed, ref, watch } from 'vue';
 
 const props = defineProps({
   network: { type: Object, default: null }, origin: String, destination: String,
-  deadline: String, safetyMinutes: Number, maxTransfers: Number,
+  deadline: String, timeMode: { type: String, default: 'arrive' }, safetyMinutes: Number, maxTransfers: Number,
   transferExtraMinutes: Number, skipTrains: Number, transferOverrides: { type: Object, default: () => ({}) },
   formError: String, searching: Boolean,
 });
@@ -11,7 +11,7 @@ const emit = defineEmits([
   'update:origin', 'update:destination', 'update:deadline',
   'update:safetyMinutes', 'update:maxTransfers', 'update:transferExtraMinutes',
   'update:skipTrains', 'update:transferOverrides', 'search',
-  'set-deadline', 'toast',
+  'set-deadline', 'toast', 'update:timeMode',
 ]);
 
 const queries = ref({ origin: '', destination: '' });
@@ -54,6 +54,11 @@ const LIMIT_DAYS = 7;
 function deadlineBound(days) {
   return new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Seoul', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false })
     .format(new Date(Date.now() + days * 86_400_000)).replace(' ', 'T');
+}
+// 빠른 선택: 도착 기준은 1~2시간 뒤, 출발 기준은 지금~1시간 뒤
+const shortcuts = computed(() => (props.timeMode === 'depart' ? [0, 30, 60] : [60, 90, 120]));
+function shortcutLabel(minutes) {
+  return { 0: '지금', 30: '30분 뒤', 60: '1시간 뒤', 90: '1시간 반 뒤', 120: '2시간 뒤' }[minutes];
 }
 function shortcutActive(minutes) {
   return Boolean(props.deadline) && Math.abs(Date.parse(props.deadline) - Date.now() - minutes * 60_000) < 90_000;
@@ -117,14 +122,18 @@ function applyOverride() {
           <button type="button" id="swap" class="swap-button" aria-label="출발역과 도착역 바꾸기"
             @click="emit('update:origin', destination); emit('update:destination', origin)">⇅</button>
         </div>
-        <label class="field-label" for="deadline"><span class="label-icon">◷</span>도착역에 언제까지 도착할까요?</label>
-        <input id="deadline" type="datetime-local" class="date-input" required :value="deadline" :min="deadlineBound(0)" :max="deadlineBound(LIMIT_DAYS)"
+        <div class="time-mode" role="group" aria-label="시각 기준">
+          <button v-for="mode in ['arrive', 'depart']" :key="mode" type="button" :class="{ active: timeMode === mode }" :aria-pressed="timeMode === mode"
+            @click="emit('update:timeMode', mode)">{{ mode === 'arrive' ? '도착 시각 기준' : '출발 시각 기준' }}</button></div>
+        <label class="field-label" for="deadline"><span class="label-icon">◷</span>{{ timeMode === 'depart' ? '언제 출발할까요?' : '도착역에 언제까지 도착할까요?' }}</label>
+        <!-- 출발 기준은 지난 시각도 허용(서버가 '지금 출발'로 계산)해서 min을 두지 않는다 -->
+        <input id="deadline" type="datetime-local" class="date-input" required :value="deadline" :min="timeMode === 'depart' ? undefined : deadlineBound(0)" :max="deadlineBound(LIMIT_DAYS)"
           @focus="$forceUpdate()" @input="emit('update:deadline', $event.target.value)">
-        <div class="time-shortcuts"><button v-for="minutes in [60, 90, 120]" :key="minutes" type="button"
+        <div class="time-shortcuts"><button v-for="minutes in shortcuts" :key="minutes" type="button"
           :class="{ active: shortcutActive(minutes) }" :data-offset="minutes"
-          @click="emit('set-deadline', minutes)">{{ minutes === 60 ? '1시간 뒤' : minutes === 90 ? '1시간 반 뒤' : '2시간 뒤' }}</button></div>
+          @click="emit('set-deadline', minutes)">{{ shortcutLabel(minutes) }}</button></div>
         <div class="option-fields">
-          <label for="safety">목표 도착 여유<select id="safety" :value="safetyMinutes" @change="emit('update:safetyMinutes', Number($event.target.value))"><option value="0">추가 여유 없음</option><option value="3">3분</option><option value="5">5분</option><option value="10">10분</option></select></label>
+          <label v-if="timeMode !== 'depart'" for="safety">목표 도착 여유<select id="safety" :value="safetyMinutes" @change="emit('update:safetyMinutes', Number($event.target.value))"><option value="0">추가 여유 없음</option><option value="3">3분</option><option value="5">5분</option><option value="10">10분</option></select></label>
           <label for="max-transfers">최대 환승<select id="max-transfers" :value="maxTransfers" @change="emit('update:maxTransfers', Number($event.target.value))"><option value="1">1회</option><option value="2">2회</option><option value="3">3회</option><option value="4">4회</option></select></label>
         </div>
         <p v-if="formError" id="form-error" class="form-error" role="alert">{{ formError }}</p>

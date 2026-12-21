@@ -33,11 +33,23 @@ def recommend(payload,now=None,runs=None,feed=None):
     origin,destination=payload.get('origin'),payload.get('destination')
     if origin not in STATIONS or destination not in STATIONS: raise ValueError('출발역과 도착역을 목록에서 선택해 주세요.')
     if origin==destination: raise ValueError('출발역과 도착역을 다르게 선택해 주세요.')
-    try: deadline=timestamp(payload.get('deadline',''))
-    except (ValueError,TypeError): raise ValueError('목표 도착 시각을 확인해 주세요.') from None
-    if not now<deadline<=now+timedelta(days=LIMIT_DAYS): raise ValueError(f'목표 도착 시각은 현재 이후 {LIMIT_DAYS}일 이내로 설정해 주세요.')
-    # 탐색 시작 = 현재와 '목표 WINDOW 전' 중 늦은 쪽. 먼 날짜도 그 시각 근처 열차만 본다 (가까우면 지금과 같다).
-    start=max(now,deadline-WINDOW)
+    # 시각 기준: arrive(기본) = 목표 도착 시각까지 언제 출발할지, depart = 그 시각에 출발하면 언제 도착할지
+    mode=payload.get('time_mode','arrive')
+    if mode not in ('arrive','depart'): raise ValueError('시각 기준(출발/도착)을 확인해 주세요.')
+    if mode=='depart':
+        try: depart=timestamp(payload.get('depart_at',''))
+        except (ValueError,TypeError): raise ValueError('출발 시각을 확인해 주세요.') from None
+        if depart>now+timedelta(days=LIMIT_DAYS): raise ValueError(f'출발 시각은 현재 이후 {LIMIT_DAYS}일 이내로 설정해 주세요.')
+        deadline=None
+        start=max(now,depart)   # 이미 지난 시각은 '지금 출발'로 본다
+        end=start+WINDOW
+    else:
+        try: deadline=timestamp(payload.get('deadline',''))
+        except (ValueError,TypeError): raise ValueError('목표 도착 시각을 확인해 주세요.') from None
+        if not now<deadline<=now+timedelta(days=LIMIT_DAYS): raise ValueError(f'목표 도착 시각은 현재 이후 {LIMIT_DAYS}일 이내로 설정해 주세요.')
+        # 탐색 시작 = 현재와 '목표 WINDOW 전' 중 늦은 쪽. 먼 날짜도 그 시각 근처 열차만 본다 (가까우면 지금과 같다).
+        start=max(now,deadline-WINDOW)
+        end=max(deadline,start+WINDOW)
     safety=integer(payload.get('safety_minutes',5),0,30,'도착 여유')
     extra=integer(payload.get('transfer_extra_minutes',2),0,20,'환승 추가 여유')
     boarding=integer(payload.get('boarding_seconds',30),0,120,'승차 여유(초)')
@@ -57,21 +69,24 @@ def recommend(payload,now=None,runs=None,feed=None):
     quality=[]
     if runs is None:
         runs=[];day=start.date()-timedelta(days=1 if start.hour<6 else 0)
-        while day<=deadline.date():
+        while day<=(deadline or end).date():
             values,meta=base_runs(day.isoformat());runs.extend(values);quality.append({'date':day.isoformat(),**meta})
             day+=timedelta(days=1)
     if feed is None: feed=live_snapshot()
     # A query gets one immutable real-time snapshot, so its routes are comparable.
-    relevant=[r for r in runs if r['stops'][-1]['arrival']>=start.timestamp() and r['stops'][0]['departure']<=max(deadline,start+WINDOW).timestamp()]
+    relevant=[r for r in runs if r['stops'][-1]['arrival']>=start.timestamp() and r['stops'][0]['departure']<=end.timestamp()]
     predicted,stats=apply_live(relevant,feed,now)
     policy=TransferPolicy(extra*60,overrides,boarding)
     forward=Search(predicted,policy,start.timestamp(),(start+WINDOW).timestamp(),maximum,skip)
     earliest=forward.search(origin,destination)
-    reverse=Search(predicted,policy,start.timestamp(),deadline.timestamp(),maximum,skip)
-    latest=reverse.search(origin,destination,backwards=True)
-    safe=reverse.search(origin,destination,backwards=True,safety_seconds=safety*60) if safety else latest
+    latest=safe=[]
+    if deadline:
+        reverse=Search(predicted,policy,start.timestamp(),deadline.timestamp(),maximum,skip)
+        latest=reverse.search(origin,destination,backwards=True)
+        safe=reverse.search(origin,destination,backwards=True,safety_seconds=safety*60) if safety else latest
     for result in earliest+latest+safe:
-        result['slack_minutes']=math.floor((deadline.timestamp()-result['arrive_ts'])/60)
+        # 출발 기준에는 목표 도착이 없어 '몇 분 일찍 도착'을 계산하지 않는다
+        result['slack_minutes']=math.floor((deadline.timestamp()-result['arrive_ts'])/60) if deadline else None
     low_transfer=min(earliest,key=lambda x:(x['transfers'],x['arrive_ts']),default=None)
     covered=sorted({r['line'] for r in runs})
     station_sets={line:{s['station'] for run in runs if run['line']==line for s in run['stops']} for line in covered}
@@ -85,8 +100,10 @@ def recommend(payload,now=None,runs=None,feed=None):
         if part['id'] in STATIONS[origin]['lines'] or part['id'] in STATIONS[destination]['lines']:
             warnings.append(f"{part['name']}은 지도 {part['map_stations']}개 역 중 {part['stations']}개 역의 유효한 시간표만 확보돼 일부 운행이 탐색에서 빠질 수 있습니다.")
     if skip: warnings.append(f'각 탑승에서 앞의 {skip}대를 보내는 사용자 시나리오입니다. 실시간 혼잡도 측정값이 아닙니다.')
-    return {'mode':'realtime_timetable','as_of':now.isoformat(),'deadline':deadline.isoformat(),
-        'origin':origin,'destination':destination,'status':'ok' if latest else 'unreachable' if earliest else 'no_data',
+    status=('ok' if latest else 'unreachable' if earliest else 'no_data') if deadline else ('ok' if earliest else 'no_data')
+    return {'mode':'realtime_timetable','as_of':now.isoformat(),'deadline':deadline.isoformat() if deadline else None,
+        'time_mode':mode,'depart_at':start.isoformat() if mode=='depart' else None,
+        'origin':origin,'destination':destination,'status':status,
         'recommended':safe[0] if safe else None,'latest':latest[0] if latest else None,
         'earliest':earliest[0] if earliest else None,'fewer_transfers':low_transfer,
         'routes':{'fastest':earliest[:5],'latest':latest[:5],'recommended':safe[:5]},

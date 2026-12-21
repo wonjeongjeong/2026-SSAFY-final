@@ -72,6 +72,10 @@
 .search-button.is-searching, .search-button.is-searching:hover { background: #188b64; color: #fff; opacity: 1; cursor: progress; transform: none; }
 .search-button .button-spinner { width: 16px; height: 16px; border: 2.5px solid #ffffff59; border-top-color: #fff; border-radius: 50%; animation: button-spin .8s linear infinite; }
 @keyframes button-spin { to { transform: rotate(360deg); } }
+/* 도착 시각 기준 / 출발 시각 기준 선택 */
+.time-mode { display: flex; gap: 4px; padding: 4px; margin-bottom: 16px; border: 1px solid #e3e9e2; border-radius: 10px; background: #f6f9f5; }
+.time-mode button { flex: 1; padding: 9px 6px; border: 0; border-radius: 7px; background: transparent; font-size: 12px; font-weight: 600; color: #8a978e; transition: .2s; }
+.time-mode button.active { background: #19313b; color: #d9f6a6; box-shadow: 0 2px 6px #1c382e1f; }
 .simulation-body #delay-controls > label {
   display: flex;
   align-items: center;

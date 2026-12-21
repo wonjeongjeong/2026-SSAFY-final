@@ -15,7 +15,8 @@ function localInput(date) {
 }
 const state = reactive({
   network: null, origin: null, destination: null, selection: 'origin',
-  deadline: localInput(new Date(Date.now() + 120 * 60_000)),
+  // timeMode: 'arrive' = deadline은 목표 도착 시각, 'depart' = deadline 칸이 출발 시각
+  timeMode: 'arrive', deadline: localInput(new Date(Date.now() + 120 * 60_000)),
   safetyMinutes: 5, transferExtraMinutes: 2, skipTrains: 0, maxTransfers: 3, transferOverrides: {},
   result: null, busy: false, searching: false, formError: '', updateNote: '', category: 'fastest', selectedKey: null,
   hasSearched: false, observations: [], collectorData: null, collectorStatus: '연결 중…', collectorError: '',
@@ -62,6 +63,15 @@ function setOrigin(id) { if (id !== state.origin) { state.origin = id; invalidat
 function setDestination(id) { if (id !== state.destination) { state.destination = id; invalidate(); } }
 function setDeadline(value) { state.deadline = value; invalidate(); }
 function setDeadlineAfter(minutes) { setDeadline(localInput(new Date(Date.now() + minutes * 60_000))); }
+// 출발/도착 기준을 바꾸면 시각을 그 기준의 기본값(출발: 지금, 도착: 2시간 뒤)으로 맞추고 결과를 비운다
+function setTimeMode(mode) {
+  if (mode === state.timeMode) return;
+  state.timeMode = mode;
+  state.category = 'fastest';
+  setDeadlineAfter(mode === 'depart' ? 0 : 120);
+}
+// 자동 갱신: 도착 기준은 목표 시각 전까지, 출발 기준은 계속 (지난 출발 시각은 서버가 '지금'으로 본다)
+function canRefresh() { return state.hasSearched && (state.timeMode === 'depart' || new Date(state.deadline) > new Date()); }
 function setSelection(which) { state.selection = which; }
 function selectStation(id) {
   if (!id || !stationById.value.has(id)) return;
@@ -97,9 +107,12 @@ async function search({ scroll = false } = {}) {
     return;
   }
   // 직접 입력한 시각도 확인한다: 지난 시각이나 7일 뒤보다 먼 시각은 보내지 않는다 (입력칸은 한국 시간)
+  // 출발 기준은 지난 시각도 보낸다(서버가 '지금 출발'로 계산)
+  const depart = state.timeMode === 'depart', word = depart ? '출발' : '도착';
   const deadlineMs = Date.parse(`${state.deadline}:00+09:00`);
-  if (!(deadlineMs > Date.now())) { state.formError = '도착 시각은 지금 이후로 선택해 주세요.'; return; }
-  if (deadlineMs > Date.now() + 7 * 86_400_000) { state.formError = '도착 시각은 7일 이내로 선택해 주세요.'; return; }
+  if (!Number.isFinite(deadlineMs)) { state.formError = `${word} 시각을 확인해 주세요.`; return; }
+  if (!depart && !(deadlineMs > Date.now())) { state.formError = '도착 시각은 지금 이후로 선택해 주세요.'; return; }
+  if (deadlineMs > Date.now() + 7 * 86_400_000) { state.formError = `${word} 시각은 7일 이내로 선택해 주세요.`; return; }
   state.busy = true;
   state.searching = scroll;   // scroll=true는 버튼으로 누른 검색 (15초 자동 갱신 때는 버튼 모양을 바꾸지 않는다)
   if (scroll) scrollToResults();
@@ -109,7 +122,8 @@ async function search({ scroll = false } = {}) {
   const controller = new AbortController();
   searchController = controller;
   const params = {
-    origin: state.origin, destination: state.destination, deadline: state.deadline,
+    origin: state.origin, destination: state.destination, time_mode: state.timeMode,
+    ...(depart ? { depart_at: state.deadline } : { deadline: state.deadline }),
     allow_transfer: true, safety_minutes: Number(state.safetyMinutes),
     transfer_extra_minutes: Number(state.transferExtraMinutes), boarding_seconds: 30,
     skip_trains: Number(state.skipTrains), max_transfers: Number(state.maxTransfers),
@@ -198,7 +212,7 @@ function refreshNow() { return state.tripSession ? updateTrip() : search(); }
 function onVisibility() {
   if (document.visibilityState !== 'visible') return;
   if (state.tripSession && state.tripSession.latest?.status !== 'complete') updateTrip();
-  else if (state.hasSearched && new Date(state.deadline) > new Date()) search();
+  else if (canRefresh()) search();
 }
 
 onMounted(async () => {
@@ -220,7 +234,7 @@ onMounted(async () => {
     refreshTimer = window.setInterval(() => {
       if (document.visibilityState !== 'visible') return;
       if (state.tripSession) { if (state.tripSession.latest?.status !== 'complete') updateTrip(); }
-      else if (state.hasSearched && new Date(state.deadline) > new Date()) search();
+      else if (canRefresh()) search();
     }, 15_000);
     collectorTimer = window.setInterval(refreshCollector, 30_000);
     document.addEventListener('visibilitychange', onVisibility);
@@ -239,16 +253,16 @@ onUnmounted(() => {
   <main>
     <IntroBanner />
     <div class="workspace">
-      <PlannerSidebar :network="state.network" :origin="state.origin" :destination="state.destination" :deadline="state.deadline"
+      <PlannerSidebar :network="state.network" :origin="state.origin" :destination="state.destination" :deadline="state.deadline" :time-mode="state.timeMode"
         :safety-minutes="state.safetyMinutes" :max-transfers="state.maxTransfers"
         :transfer-extra-minutes="state.transferExtraMinutes" :skip-trains="state.skipTrains" :transfer-overrides="state.transferOverrides"
         :form-error="state.formError" :searching="state.searching" @update:origin="setOrigin" @update:destination="setDestination" @update:deadline="setDeadline"
         @update:safety-minutes="state.safetyMinutes = $event; invalidate()"
         @update:max-transfers="state.maxTransfers = $event; invalidate()" @update:transfer-extra-minutes="state.transferExtraMinutes = $event; invalidate()"
         @update:skip-trains="state.skipTrains = $event; invalidate()" @update:transfer-overrides="state.transferOverrides = $event; invalidate()"
-        @set-deadline="setDeadlineAfter" @search="search" @toast="notify" />
+        @set-deadline="setDeadlineAfter" @update:time-mode="setTimeMode" @search="search" @toast="notify" />
       <div class="content-column">
-        <JourneyResults ref="resultsSection" :result="state.result" :routes="routes" :category="state.category" :selected-key="state.selectedKey"
+        <JourneyResults ref="resultsSection" :result="state.result" :routes="routes" :category="state.category" :selected-key="state.selectedKey" :time-mode="state.timeMode"
           :origin-name="originName" :destination-name="destinationName" :network="state.network" :busy="state.busy"
           :update-note="state.updateNote" :trip-session="state.tripSession" :trip-error="state.tripError" @select-category="chooseCategory"
           @select-trip="selectTrip" @refresh="refreshNow" @start-trip="startTrip" @stop-trip="stopTrip" @advance-trip="advanceTrip" />

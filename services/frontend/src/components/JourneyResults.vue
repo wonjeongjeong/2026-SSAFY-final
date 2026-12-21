@@ -4,10 +4,13 @@ import { computed } from 'vue';
 const props = defineProps({
   result: Object, routes: { type: Array, default: () => [] }, category: String, selectedKey: String,
   originName: String, destinationName: String, network: Object, busy: Boolean, updateNote: String,
-  tripSession: Object, tripError: String,
+  tripSession: Object, tripError: String, timeMode: { type: String, default: 'arrive' },
 });
 const emit = defineEmits(['select-category', 'select-trip', 'refresh', 'start-trip', 'stop-trip', 'advance-trip']);
-const labels = { fastest: '지금 출발 · 빠른 도착', latest: '목표에 맞춘 늦은 출발', recommended: '여유 있는 출발', fewest: '환승 적은 경로' };
+// 출발 시각 기준에는 목표 도착이 없어 '늦은 출발'·'여유 있는 출발' 탭을 두지 않는다
+const labels = computed(() => (props.timeMode === 'depart'
+  ? { fastest: '가장 빠른 도착', fewest: '환승 적은 경로' }
+  : { fastest: '지금 출발 · 빠른 도착', latest: '목표에 맞춘 늦은 출발', recommended: '여유 있는 출발', fewest: '환승 적은 경로' }));
 const late = computed(() => ['latest', 'recommended'].includes(props.category));
 const selectedTrip = computed(() => props.routes.find((trip) => trip.route_key === props.selectedKey) || null);
 const lineName = (id) => props.network?.lines.find((line) => line.id === id)?.name || id;
@@ -49,7 +52,7 @@ function feedNote(session) {
           <button v-for="(trip, index) in routes" :key="trip.route_key" type="button" class="journey-option" :class="{ selected: selectedKey === trip.route_key }" :aria-pressed="selectedKey === trip.route_key" @click="emit('select-trip', trip.route_key)">
             <div class="option-top"><b>{{ index === 0 ? labels[category] : `대안 ${index + 1}` }}</b><span class="evidence" :class="{ 'is-live': trip.live_legs }">{{ trip.live_legs ? `실시간 보정 ${trip.live_legs}/${trip.legs.length}구간` : '실제 시간표 기준' }}</span></div>
             <div class="option-times"><!-- 항상 출발 → 도착 순서. 탭의 핵심 시각(늦은 출발 탭은 출발, 나머지는 도착)만 크게 --><div><small>승강장 출발</small><component :is="late ? 'strong' : 'b'">{{ time(trip.board_at) }}</component></div><span class="option-arrow">→</span><div><small>예상 도착</small><component :is="late ? 'b' : 'strong'">{{ time(trip.arrive_at) }}</component></div><span class="option-duration">{{ trip.duration_minutes }}분<small>환승 {{ trip.transfers }}회</small></span></div>
-            <div class="option-lines"><template v-for="(leg, legIndex) in trip.legs" :key="legIndex"><span v-if="legIndex">→</span><b class="line-dot" :style="{ background: lineColor(leg.line_id) }">{{ lineBadge(leg.line_id) }}</b><em v-if="leg.express">급행</em></template><span class="deadline-status" :class="{ 'is-late': trip.slack_minutes < 0 }">{{ trip.slack_minutes >= 0 ? `${trip.slack_minutes}분 일찍 도착` : `목표보다 ${-trip.slack_minutes}분 늦음` }}</span></div>
+            <div class="option-lines"><template v-for="(leg, legIndex) in trip.legs" :key="legIndex"><span v-if="legIndex">→</span><b class="line-dot" :style="{ background: lineColor(leg.line_id) }">{{ lineBadge(leg.line_id) }}</b><em v-if="leg.express">급행</em></template><span v-if="trip.slack_minutes != null" class="deadline-status" :class="{ 'is-late': trip.slack_minutes < 0 }">{{ trip.slack_minutes >= 0 ? `${trip.slack_minutes}분 일찍 도착` : `목표보다 ${-trip.slack_minutes}분 늦음` }}</span></div>
           </button>
         </div>
         <div v-else class="empty-state"><span>◷</span><div><h3>{{ result.status === 'no_data' ? '계산 가능한 실제 운행이 없습니다.' : '이 조건으로 이용 가능한 경로가 없습니다.' }}</h3><p>목표 시각·환승 조건을 바꾸거나 다른 정렬을 확인해 주세요.</p></div></div>

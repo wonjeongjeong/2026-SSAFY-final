@@ -133,6 +133,27 @@ class PlannerTests(unittest.TestCase):
         for changes in ({'origin':'missing'},{'destination':IDS['대곡']},{'skip_trains':3},{'max_transfers':True},{'allow_transfer':'yes'},{'deadline':'invalid'},{'transfer_overrides':{'bad':5}}):
             with self.subTest(changes=changes),self.assertRaises(ValueError): self.result(**changes)
 
+    def test_depart_mode_finds_earliest_arrival_from_given_time(self):
+        # 출발 기준: 그 시각 이후 탈 수 있는 열차로 가장 빨리 도착하는 경로. 목표 도착이 없어 늦은 출발·여유 값은 없다
+        r=self.result(time_mode='depart',depart_at=DAY.replace(hour=7,minute=20).isoformat())
+        self.assertEqual((r['time_mode'],r['deadline'],r['status']),('depart',None,'ok'))
+        self.assertEqual(r['earliest']['route_key'],'3|2')
+        self.assertEqual(r['earliest']['arrive_ts'],at('08:15'))
+        self.assertIsNone(r['earliest']['slack_minutes'])
+        self.assertEqual((r['routes']['latest'],r['latest']),([],None))
+        for p in r['routes']['fastest']: self.assert_boardable(p)
+        # 07:23 출발이면 07:22 3호선을 못 타서 GTX-A 경로가 가장 빠르다
+        r=self.result(time_mode='depart',depart_at=DAY.replace(hour=7,minute=23).isoformat())
+        self.assertEqual(r['earliest']['route_key'],'GTX-A|4|2')
+        self.assertGreaterEqual(r['earliest']['board_ts'],at('07:23'))
+
+    def test_depart_mode_past_time_is_now_and_invalid_input(self):
+        r=self.result(time_mode='depart',depart_at=DAY.replace(hour=6).isoformat())
+        self.assertEqual(r['depart_at'],self.now.isoformat())
+        for changes in ({'time_mode':'later'},{'time_mode':'depart','depart_at':'invalid'},
+                        {'time_mode':'depart','depart_at':(DAY+timedelta(days=8)).isoformat()}):
+            with self.subTest(changes=changes),self.assertRaises(ValueError): self.result(**changes)
+
 
 class PredictionTests(unittest.TestCase):
     def setUp(self):
