@@ -1,0 +1,86 @@
+/* 읽기 쉬움·누르기 쉬움·넓은 노선도 (12/21 점검 결과). brand.css 뒤에 불러와 덮어쓴다.
+   - 글자: 기능이 있는 글자 11px 이상, 설명 글 12px 이상
+   - 대비: 흰 바탕·연한 바탕 모두 4.5:1 이상 (--text-2 #566d6b = 흰 바탕 5.5, #f3f7f7 바탕 5.1)
+   - 누르는 곳: 24px 이상, 휴대폰은 44px 이상 */
+:root {
+  --text-2: #566d6b;      /* 보조 글자 */
+  --text-3: #7f938c;      /* 장식(화살표 등) 전용: 글자 정보에는 쓰지 않는다 */
+  --notice-text: #6b5223; /* 노란 주의 상자 글자 (#fffaf0 바탕 7.0) */
+  --muted: #566d6b;
+}
+
+/* ── 대비: 연회색 글자를 보조 글자색으로 ── */
+.intro-copy, .form-footnote, #result-meta, .update-note, .empty-state p, .search-progress p,
+.option-times small, .evidence, .itinerary-heading > span, .ride-time > span, .train-type,
+.ride-content p, .ride-content details, .ride-content details a, .transfer-event, .transfer-event b, .transfer-event small, .transfer-event a,
+.itinerary-foot, .trip-caption, .data-coverage, .map-kicker, .map-hint, .map-toolbar, .map-footer, #reset-selection, #zoom-label,
+.site-footer, .site-footer p, .time-shortcuts button, .station-field label, .header-right time, .service-label,
+.timetable-meta, .timetable-live-note { color: var(--text-2); }
+.option-arrow, .itinerary-heading h3 span, .transfer-event > span { color: var(--text-3); }
+.calculation-notice { color: var(--notice-text); }
+.ride-source { color: #23694f; }
+
+/* ── 글자 크기 ── */
+.time-shortcuts button, .journey-tabs button, .evidence, .option-times small, .train-type,
+.ride-content details, .ride-source, .transfer-event small, .deadline-status, #reset-selection, #zoom-label,
+#line-filters button, #line-filters .all-lines, .map-kicker, .map-footer, #network-summary, #observed-summary,
+.form-footnote, #result-meta, .live-status button, .collector-card .eyebrow,
+.option-lines > span, .override-fields label, #override-summary, .collection-table small { font-size: 11px; }
+.simulation-body > p { font-size: 12px !important; color: var(--text-2) !important; } /* journeys.css가 !important로 10px을 걸어 둠 */
+.itinerary-foot, .trip-caption, .data-coverage, .transfer-event, .itinerary-heading > span, .map-hint,
+.calculation-notice, .site-footer p { font-size: 12px; }
+.deadline-status { font-weight: 650; }
+.line-dot { font-size: 11px; font-weight: 700; }
+
+/* 상태 줄 안의 수집 시간 안내 (경고 상자 대신) */
+.live-status > span { display: flex; flex-direction: column; gap: 2px; }
+.live-note { color: var(--text-2); font-size: 12px; font-weight: 400; }
+
+/* ── 누르는 곳: 최소 24px (WCAG 2.5.8) ── */
+.ride-content summary, .data-coverage summary { display: inline-flex; align-items: center; min-height: 28px; padding-right: 8px; }
+.ride-content details a, .transfer-event a { display: inline-block; padding-block: 4px; }
+.live-status button { min-height: 32px; padding-inline: 8px; }
+.time-shortcuts button { min-height: 36px; }
+.journey-tabs button { min-height: 40px; padding-inline: 14px; }
+.swap-button { width: 36px; height: 36px; }
+
+/* 막힌 버튼: 계산 중일 때만 '기다림' 모양, 그 밖(주말 등)은 '안 됨' 모양 */
+button:disabled { cursor: not-allowed; }
+.search-button.is-searching:disabled, [aria-busy=true] button:disabled { cursor: progress; }
+
+/* 도착/출발 기준 선택: 입력 카드 안의 또 다른 상자처럼 보이지 않게 테두리를 뺀다 */
+.time-mode { border: 0; }
+
+/* ── 노선도: 화면 전체 너비 + 더 높게 ── */
+.map-card { margin-top: 24px; }
+.map-viewport { aspect-ratio: 31 / 21; max-height: min(86vh, 980px); min-height: 520px; }
+.collector-card { margin-top: 24px; }
+
+/* PC: 결과가 길어도 입력 카드가 화면에 따라온다 (첫 화면 왼쪽 빈 공간 줄이기) */
+@media (min-width: 1101px) and (min-height: 760px) {
+  .sidebar { position: sticky; top: 16px; align-self: start; }
+}
+
+/* ── 움직임 줄이기: 전부 끄지 않고 계산 중 표시(스피너)는 천천히 남긴다 ── */
+@media (prefers-reduced-motion: reduce) {
+  .button-spinner { animation: button-spin 1.6s linear infinite !important; }
+}
+
+/* ── 휴대폰 ── */
+@media (max-width: 780px) {
+  .time-shortcuts button, .journey-tabs button, .live-status button { min-height: 44px; font-size: 13px; }
+  .ride-content summary, .data-coverage summary { min-height: 44px; }
+  .ride-content details a, .transfer-event a { padding-block: 12px; }
+  .swap-button { width: 44px; height: 44px; }
+  /* 결과 탭: 두 줄로 줄바꿈하지 않고 옆으로 밀어서 본다 */
+  .journey-tabs { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; margin-inline: -2px; padding: 2px; }
+  .journey-tabs::-webkit-scrollbar { display: none; }
+  .journey-tabs button { flex: 0 0 auto; }
+  /* 노선 버튼 20개: 화면 하나를 덮지 않게 한 줄로 옆으로 밀기 */
+  #line-filters { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; padding: 6px 4px; margin: -6px -4px; }
+  #line-filters::-webkit-scrollbar { display: none; }
+  #line-filters button, #line-filters .all-lines { flex: 0 0 auto; }
+  /* 노선도 높이는 그대로: 지도가 가로로 길어서 칸만 높이면 위아래만 빈다 (확대·이동으로 본다) */
+  .map-viewport { aspect-ratio: 31 / 25; min-height: 300px; max-height: none; }
+  .live-status > span { flex: 1 1 220px; min-width: 0; }
+}

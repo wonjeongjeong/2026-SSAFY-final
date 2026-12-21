@@ -21,7 +21,7 @@ const state = reactive({
   timeMode: 'arrive', deadline: localInput(new Date(Date.now() + 120 * 60_000)),
   // safetyMinutes: '여유 있는 출발' 탭의 도착 여유. 화면에서 고르지 않고 5분 고정 (탭이 여유 여부를 고르는 역할)
   safetyMinutes: 5, transferExtraMinutes: 2, skipTrains: 0, maxTransfers: 3, transferOverrides: {},
-  result: null, busy: false, searching: false, formError: '', updateNote: '', category: 'fastest', selectedKey: null,
+  result: null, busy: false, searching: false, formError: '', updateNote: '', category: defaultCategory('arrive'), selectedKey: null,
   hasSearched: false, observations: [], collectorData: null, collectorStatus: '연결 중…', collectorError: '',
   tripSession: null, tripBusy: false, tripError: '', toast: '',
 });
@@ -34,6 +34,9 @@ let searchController = null;
 const stationById = computed(() => new Map((state.network?.stations || []).map((station) => [station.id, station])));
 const originName = computed(() => stationById.value.get(state.origin)?.name || '출발역');
 const destinationName = computed(() => stationById.value.get(state.destination)?.name || '도착역');
+// 기본 탭: 도착 기준은 '도착 여유 적용'(목표에 맞춘 추천), 출발 기준은 '최소 시간'.
+// 도착 기준에 '최소 시간'을 먼저 보이면 내일 08:40 목표에도 05:11 출발(138분 일찍)이 첫 카드가 된다.
+function defaultCategory(mode) { return mode === 'depart' ? 'fastest' : 'recommended'; }
 const routes = computed(() => {
   const result = state.result;
   if (!result) return [];
@@ -71,7 +74,7 @@ function setDeadlineAfter(minutes) { setDeadline(localInput(new Date(Date.now() 
 function setTimeMode(mode) {
   if (mode === state.timeMode) return;
   state.timeMode = mode;
-  state.category = 'fastest';
+  state.category = defaultCategory(mode);
   setDeadlineAfter(mode === 'depart' ? 0 : 120);
 }
 // 자동 갱신: 도착 기준은 목표 시각 전까지, 출발 기준은 계속 (지난 출발 시각은 서버가 '지금'으로 본다)
@@ -139,6 +142,8 @@ async function search({ scroll = false } = {}) {
     if (!response.ok) throw new Error(result.error || '계산에 실패했습니다.');
     const previous = state.result;
     state.result = result;
+    // 목표 시각을 맞추는 경로가 없으면(unreachable) 빈 탭 대신 '최소 시간'을 보여준다
+    if (state.category !== 'fewest' && !result.routes?.[state.category]?.length && result.routes?.fastest?.length) state.category = 'fastest';
     if (!routes.value.some((trip) => trip.route_key === state.selectedKey)) state.selectedKey = routes.value[0]?.route_key || null;
     if (previous?.earliest && result.earliest) {
       const change = Math.round((result.earliest.arrive_ts - previous.earliest.arrive_ts) / 60);
@@ -268,11 +273,12 @@ onUnmounted(() => {
           :origin-name="originName" :destination-name="destinationName" :network="state.network" :busy="state.busy"
           :update-note="state.updateNote" :trip-session="state.tripSession" :trip-error="state.tripError" @select-category="chooseCategory"
           @select-trip="selectTrip" @refresh="refreshNow" @start-trip="startTrip" @stop-trip="stopTrip" @advance-trip="advanceTrip" />
-        <NetworkMap :network="state.network" :origin="state.origin" :destination="state.destination" :trip="selectedTrip"
-          :observations="state.observations" @select-station="selectStation" @show-timetable="timetableDialog?.open($event)" @reset-selection="resetSelection" />
-        <CollectorPanel :data="state.collectorData" :status="state.collectorStatus" :error="state.collectorError" :network="state.network" />
       </div>
     </div>
+    <!-- 노선도는 화면 전체 너비로 크게 (결과 단 안에 있을 때보다 PC에서 약 1.3~1.6배) -->
+    <NetworkMap :network="state.network" :origin="state.origin" :destination="state.destination" :trip="selectedTrip"
+      :observations="state.observations" @select-station="selectStation" @show-timetable="timetableDialog?.open($event)" @reset-selection="resetSelection" />
+    <CollectorPanel :data="state.collectorData" :status="state.collectorStatus" :error="state.collectorError" :network="state.network" />
     <SiteFooter @open-about="aboutDialog?.open()" />
   </main>
   <MethodDialog ref="aboutDialog" />

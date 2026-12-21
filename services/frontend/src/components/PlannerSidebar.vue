@@ -97,7 +97,7 @@ function applyOverride() {
 <template>
   <aside class="sidebar" id="planner">
     <section class="planner-card">
-      <div class="card-heading"><span class="section-number">01</span><h2>검색 조건</h2></div>
+      <div class="card-heading"><h2>검색 조건</h2></div>
       <form id="planner-form" @submit.prevent="emit('search', { scroll: true })">
         <div class="station-fields">
           <div class="station-rail"><i></i><span></span><i></i></div>
