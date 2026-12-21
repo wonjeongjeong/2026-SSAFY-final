@@ -1,0 +1,250 @@
+"""RAPTOR (Round-bAsed Public Transit Optimized Router) over delay-adjusted train runs.
+
+Delling, Pajor, Werneck, "Round-Based Public Transit Routing", 2012.
+
+Round k = journeys with k train rides. Each round keeps, per
+(station, arriving line, direction), only the best time found so far:
+  forward  - earliest arrival (from origin at `now`)
+  backward - latest departure (to reach destination by `deadline`)
+A label is extended only when it strictly improves that best time and still
+beats the best answer at the target (target pruning). Transfer time depends on
+the line pair, so the arriving line is part of the key. Each run is its own
+"route" (trip-level scan), so express trains, short turns and delayed trains
+that overtake others need no FIFO assumption.
+
+Alternatives: the best journey of every round (fewer rides vs. faster) plus
+re-runs that exclude one line of the best journey, filtered by the same
+"close to the best" rule as the previous search.
+
+The search engine is chosen once at import: RAPTOR by default, the previous
+round search (journey_search.Search) with SEARCH_ENGINE=legacy.
+"""
+from bisect import bisect_left, bisect_right
+from collections import defaultdict
+import math
+import os
+
+from journey_search import Search, leg, signature
+
+INF = math.inf
+_index_cache = [None, None]  # (runs list object, index): planner's forward and reverse searches share one
+
+
+def station_index(runs):
+    """station -> (sorted times, [(run, stop index)]) for boarding and for alighting.
+
+    Built once per list of delay-adjusted runs; a round then only looks at the
+    trains inside the feasible time range (binary search)."""
+    if _index_cache[0] is runs:
+        return _index_cache[1]
+    board, alight = defaultdict(list), defaultdict(list)
+    n = 0
+    for run in runs:
+        stops = run['stops']
+        last = len(stops) - 1
+        for i, stop in enumerate(stops):
+            n += 1
+            if stop['can_board'] and i < last:
+                board[stop['station']].append((stop['departure'], n, run, i))
+            if stop['can_alight'] and i > 0:
+                alight[stop['station']].append((stop['arrival'], n, run, i))
+    result = []
+    for table in (board, alight):
+        index = {}
+        for station, values in table.items():
+            values.sort()
+            index[station] = ([v[0] for v in values], [(v[2], v[3]) for v in values])
+        result.append(index)
+    _index_cache[:] = [runs, tuple(result)]
+    return _index_cache[1]
+
+
+class RaptorSearch(Search):
+    def __init__(self, runs, policy, now, deadline, max_transfers=3, skip=0):
+        super().__init__(runs, policy, now, deadline, max_transfers, skip)
+        self.board_at, self.alight_at = station_index(runs)
+
+    def _transfer(self, station, from_line, to_line, from_dir, to_dir):
+        if from_line is None:
+            return self.policy.boarding_seconds
+        return self.policy.get(station, from_line, to_line, from_dir, to_dir)['total_seconds']
+
+    # ------------------------------------------------------------------ forward
+    def _forward(self, origin, destination, initial_line, initial_direction, excluded):
+        seed = (origin, initial_line, initial_direction)
+        best = {seed: self.now}
+        rounds = [{seed: (self.now, None)}]
+        target = INF
+        for k in range(1, self.max_transfers + 2):
+            previous = rounds[-1]
+            by_station = defaultdict(list)
+            for key, (time, _) in previous.items():
+                by_station[key[0]].append((key, time))
+            # earliest boardable stop of every run reached from a marked station
+            boarding = {}
+            for station, labels in by_station.items():
+                if station not in self.board_at:
+                    continue
+                times, entries = self.board_at[station]
+                lo = bisect_left(times, min(t for _, t in labels))
+                hi = bisect_right(times, self.deadline)
+                for run, i in entries[lo:hi]:
+                    if run['line'] in excluded:
+                        continue
+                    stop = run['stops'][i]
+                    current = boarding.get(run['id'])
+                    if current is not None and current[1] <= i:
+                        continue
+                    chosen = None
+                    for key, time in labels:
+                        ready = time + self._transfer(station, key[1], run['line'], key[2], run['direction'])
+                        if (chosen is None or ready < chosen[0]) and self.can_board(run, stop, ready):
+                            chosen = (ready, key)
+                    if chosen:
+                        boarding[run['id']] = (run, i, chosen[1])
+            improved = {}
+            for run, i, parent in boarding.values():
+                stops = run['stops']
+                for j in range(i + 1, len(stops)):
+                    stop = stops[j]
+                    arrival = stop['arrival']
+                    if arrival > self.deadline or arrival >= target:
+                        continue  # not 'break': delay adjustments may not keep a run's times in order
+                    if not stop['can_alight']:
+                        continue
+                    key = (stop['station'], run['line'], run['direction'])
+                    if arrival < best.get(key, INF):
+                        best[key] = arrival
+                        improved[key] = (arrival, (run, i, j, parent, k - 1))
+                        if stop['station'] == destination:
+                            target = arrival
+            if not improved:
+                break
+            rounds.append(improved)
+        return rounds
+
+    # ----------------------------------------------------------------- backward
+    def _backward(self, origin, destination, safety_seconds, excluded):
+        seed = (destination, None, None)
+        start_time = self.deadline - safety_seconds
+        earliest_board = self.now + self.policy.boarding_seconds
+        best = {seed: start_time}
+        rounds = [{seed: (start_time, None)}]
+        target = -INF
+        for k in range(1, self.max_transfers + 2):
+            previous = rounds[-1]
+            by_station = defaultdict(list)
+            for key, (time, _) in previous.items():
+                by_station[key[0]].append((key, time))
+            # latest feasible alighting stop of every run that reaches a marked station
+            alighting = {}
+            for station, labels in by_station.items():
+                if station not in self.alight_at:
+                    continue
+                times, entries = self.alight_at[station]
+                hi = bisect_right(times, max(t for _, t in labels))
+                lo = bisect_left(times, earliest_board)
+                for run, j in entries[lo:hi]:
+                    if run['line'] in excluded:
+                        continue
+                    stop = run['stops'][j]
+                    current = alighting.get(run['id'])
+                    if current is not None and current[1] >= j:
+                        continue
+                    chosen = None
+                    for key, time in labels:
+                        if key[1] is None:
+                            ok = stop['arrival'] <= time
+                        else:
+                            ready = stop['arrival'] + self._transfer(station, run['line'], key[1], run['direction'], key[2])
+                            ok = ready <= time and self.can_board(
+                                {'line': key[1], 'direction': key[2]}, {'station': station, 'departure': time}, ready)
+                        if ok and (chosen is None or time > chosen[0]):
+                            chosen = (time, key)
+                    if chosen:
+                        alighting[run['id']] = (run, j, chosen[1])
+            improved = {}
+            for run, j, parent in alighting.values():
+                stops = run['stops']
+                for i in range(j - 1, -1, -1):
+                    stop = stops[i]
+                    departure = stop['departure']
+                    if departure < earliest_board or departure <= target:
+                        continue  # not 'break': see forward scan
+                    if not stop['can_board']:
+                        continue
+                    key = (stop['station'], run['line'], run['direction'])
+                    if departure > best.get(key, -INF):
+                        best[key] = departure
+                        improved[key] = (departure, (run, i, j, parent, k - 1))
+                        if stop['station'] == origin and self.can_board(run, stop, earliest_board):
+                            target = departure
+            if not improved:
+                break
+            rounds.append(improved)
+        return rounds
+
+    # ----------------------------------------------------------------- journeys
+    @staticmethod
+    def _legs(rounds, k, key, backwards):
+        legs = []
+        while True:
+            _, parent = rounds[k][key]
+            if parent is None:
+                break
+            run, i, j, key, k = parent
+            legs.append(leg(run, i, j))
+        return legs if backwards else legs[::-1]
+
+    def _journeys(self, origin, destination, backwards, safety_seconds, initial_line, initial_direction, excluded):
+        if backwards:
+            rounds = self._backward(origin, destination, safety_seconds, excluded)
+        else:
+            rounds = self._forward(origin, destination, initial_line, initial_direction, excluded)
+        found = []
+        endpoint = origin if backwards else destination
+        for k in range(1, len(rounds)):
+            options = [(time, key) for key, (time, _) in rounds[k].items() if key[0] == endpoint]
+            if backwards:
+                options = [o for o in options if self.can_board(
+                    {'line': o[1][1], 'direction': o[1][2]}, {'station': origin, 'departure': o[0]},
+                    self.now + self.policy.boarding_seconds)]
+            if not options:
+                continue
+            time, key = max(options) if backwards else min(options)
+            found.append(self._legs(rounds, k, key, backwards))
+        return found
+
+    def search(self, origin, destination, backwards=False, safety_seconds=0,
+               initial_line=None, initial_direction=None):
+        if origin == destination:
+            return []
+        journeys = self._journeys(origin, destination, backwards, safety_seconds,
+                                  initial_line, initial_direction, frozenset())
+        if not journeys:
+            return []
+        values = {}
+        for legs in journeys:
+            values.setdefault(signature(legs), self.summarize(legs))
+        best = min(values.values(), key=lambda r: (-r['board_ts'] if backwards else r['arrive_ts'], r['transfers']))
+        # Alternatives: forbid one line of the best journey at a time.
+        for line in dict.fromkeys(l['line_id'] for l in best['legs']):
+            for legs in self._journeys(origin, destination, backwards, safety_seconds,
+                                       initial_line, initial_direction, frozenset({line})):
+                values.setdefault(signature(legs), self.summarize(legs))
+        values = list(values.values())
+        best = min(values, key=lambda r: (-r['board_ts'] if backwards else r['arrive_ts'], r['transfers']))
+        tolerance = max(self.ALT_MIN_SECONDS, self.ALT_RATIO * (best['arrive_ts'] - best['board_ts']))
+
+        def similar(r):
+            gap = best['board_ts'] - r['board_ts'] if backwards else r['arrive_ts'] - best['arrive_ts']
+            return gap <= tolerance and r['transfers'] <= best['transfers'] + 1
+
+        alternatives = sorted((r for r in values if r is not best and similar(r)),
+                              key=(lambda r: -r['board_ts']) if backwards else (lambda r: r['arrive_ts']))
+        return [best] + alternatives[:self.ALT_MAX]
+
+
+def selected_search():
+    """SEARCH_ENGINE=legacy keeps the previous search as a quick fallback."""
+    return Search if os.environ.get('SEARCH_ENGINE', '').strip().lower() == 'legacy' else RaptorSearch

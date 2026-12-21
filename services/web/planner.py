@@ -6,8 +6,10 @@ import time
 from timetable_data import KST,STATIONS,LINES,base_runs
 from prediction import apply_live
 from transfers import TransferPolicy
-from journey_search import Search
+from raptor import selected_search
 from live_data import live_snapshot
+
+Search = selected_search()  # RAPTOR; SEARCH_ENGINE=legacy for the previous search
 
 LIMIT_DAYS=7                  # 목표 도착 시각은 지금부터 7일 이내
 WINDOW=timedelta(hours=4)     # 목표 시각에서 거슬러 볼 열차 범위. 가장 긴 경로(소요산→신창 약 3시간 반)보다 길게

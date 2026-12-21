@@ -1,12 +1,15 @@
 """Refresh the active train and find a feasible continuation."""
 from datetime import datetime
 
-from journey_search import Search, leg
+from journey_search import leg
+from raptor import selected_search
 from planner import KST, integer
 from prediction import apply_live
 from timetable_data import LINES, STATIONS, base_runs
 from transfers import TransferPolicy
 from live_data import live_snapshot
+
+Search = selected_search()  # RAPTOR; SEARCH_ENGINE=legacy for the previous search
 
 
 def update_trip(payload, now=None):
