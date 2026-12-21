@@ -19,7 +19,7 @@ const state = reactive({
   network: null, origin: null, destination: null,
   // timeMode: 'arrive' = deadline은 목표 도착 시각, 'depart' = deadline 칸이 출발 시각
   timeMode: 'arrive', deadline: localInput(new Date(Date.now() + 120 * 60_000)),
-  // safetyMinutes: '여유 있는 출발' 탭의 도착 여유. 화면에서 고르지 않고 5분 고정 (탭이 여유 여부를 고르는 역할)
+  // safetyMinutes: '추천 (5분 여유)' 탭의 도착 여유. 화면에서 고르지 않고 5분 고정 (탭이 여유 여부를 고르는 역할)
   safetyMinutes: 5, transferExtraMinutes: 2, skipTrains: 0, maxTransfers: 3, transferOverrides: {},
   result: null, busy: false, searching: false, formError: '', updateNote: '', category: defaultCategory('arrive'), selectedKey: null,
   // resultsOpen: PC에서 결과 패널(검색 조건 옆 카드)을 펼쳤는지. 검색하면 열리고 ✕로 닫는다
@@ -37,9 +37,9 @@ let searchController = null;
 const stationById = computed(() => new Map((state.network?.stations || []).map((station) => [station.id, station])));
 const originName = computed(() => stationById.value.get(state.origin)?.name || '출발역');
 const destinationName = computed(() => stationById.value.get(state.destination)?.name || '도착역');
-// 기본 탭: 도착 기준은 '도착 여유 적용'(목표에 맞춘 추천), 출발 기준은 '최소 시간'.
-// 도착 기준에 '최소 시간'을 먼저 보이면 내일 08:40 목표에도 05:11 출발(138분 일찍)이 첫 카드가 된다.
-function defaultCategory(mode) { return mode === 'depart' ? 'fastest' : 'recommended'; }
+// 기본 탭: 도착 기준은 '가장 늦게 출발'(목표에 맞춘 가장 늦은 출발, 12/22 사용자 결정), 출발 기준은 '가장 빨리 도착'.
+// 도착 기준에 '가장 빨리 도착'을 먼저 보이면 내일 08:40 목표에도 05:11 출발(138분 일찍)이 첫 카드가 된다.
+function defaultCategory(mode) { return mode === 'depart' ? 'fastest' : 'latest'; }
 const routes = computed(() => {
   const result = state.result;
   if (!result) return [];
@@ -146,7 +146,7 @@ async function search({ scroll = false } = {}) {
     if (!response.ok) throw new Error(result.error || '계산에 실패했습니다.');
     const previous = state.result;
     state.result = result;
-    // 목표 시각을 맞추는 경로가 없으면(unreachable) 빈 탭 대신 '최소 시간'을 보여준다
+    // 목표 시각을 맞추는 경로가 없으면(unreachable) 빈 탭 대신 '가장 빨리 도착'을 보여준다
     if (state.category !== 'fewest' && !result.routes?.[state.category]?.length && result.routes?.fastest?.length) state.category = 'fastest';
     if (!routes.value.some((trip) => trip.route_key === state.selectedKey)) state.selectedKey = routes.value[0]?.route_key || null;
     if (previous?.earliest && result.earliest) {

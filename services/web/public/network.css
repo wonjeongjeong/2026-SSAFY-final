@@ -65,7 +65,8 @@
 #subway-map .station.on-route text { font-weight: 700; fill: #18392b; }
 #subway-map .station text { font-size: 17px; stroke-width: 5px; }
 #subway-map .station.is-selected .station-circle { r: 10; }
-#subway-map .station .station-badge text { font-size: 16px; stroke: none; }
+/* 출발·도착 말풍선 글씨: 바로 위 .on-route text(짙은 초록)보다 뒤·같은 우선순위로 흰색 고정 (짙은 말풍선 위에서 보이게) */
+#subway-map .station .station-badge text { font-size: 16px; stroke: none; fill: #ffffff; }
 #subway-map .route-line { stroke-width: 13px; }
 #subway-map .train-marker { transform-box: fill-box; }
 /* 버튼으로 검색한 동안: 평소(짙은 남색)와 확실히 다른 초록 + 도는 표시, 다시 누를 수 없음 */

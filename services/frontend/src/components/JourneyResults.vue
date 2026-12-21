@@ -7,10 +7,10 @@ const props = defineProps({
   tripSession: Object, tripError: String, timeMode: { type: String, default: 'arrive' },
 });
 const emit = defineEmits(['select-category', 'select-trip', 'refresh', 'start-trip', 'stop-trip', 'advance-trip', 'close']);
-// 출발 시각 기준에는 목표 도착이 없어 '늦은 출발'·'여유 있는 출발' 탭을 두지 않는다
+// 탭 순서 = 화면 순서. 출발 시각 기준에는 목표 도착이 없어 '가장 늦게 출발'·'추천 (5분 여유)' 탭을 두지 않는다
 const labels = computed(() => (props.timeMode === 'depart'
-  ? { fastest: '최소 시간', fewest: '최소 환승' }
-  : { fastest: '최소 시간', latest: '마감에 맞춰 출발', recommended: '도착 여유 적용', fewest: '최소 환승' }));
+  ? { fastest: '가장 빨리 도착', fewest: '환승 적게' }
+  : { latest: '가장 늦게 출발', fastest: '가장 빨리 도착', recommended: `추천 (${props.result?.safety_minutes ?? 5}분 여유)`, fewest: '환승 적게' }));
 const late = computed(() => ['latest', 'recommended'].includes(props.category));
 const selectedTrip = computed(() => props.routes.find((trip) => trip.route_key === props.selectedKey) || null);
 const lineName = (id) => props.network?.lines.find((line) => line.id === id)?.name || id;
@@ -26,8 +26,8 @@ const arrival = (value) => value ? time(Math.ceil(Date.parse(value) / 60_000) * 
 const tabNote = computed(() => {
   const deadline = props.result?.deadline ? time(props.result.deadline) : '', safety = props.result?.safety_minutes;
   if (props.timeMode === 'depart' || !deadline) return '';
-  if (props.category === 'latest') return `${deadline}까지 도착할 수 있는 가장 늦은 출발 시각입니다.${safety ? ` 도착 여유 ${safety}분은 ‘도착 여유 적용’ 탭에서 반영합니다.` : ''}`;
-  if (props.category === 'recommended') return safety ? `${deadline}보다 ${safety}분 이상 일찍 도착하는 조건입니다.` : '도착 여유가 0분으로 설정되어 마감에 맞춰 출발하는 경로와 같습니다.';
+  if (props.category === 'latest') return `${deadline}까지 도착할 수 있는 가장 늦은 출발 시각입니다.${safety ? ` ${safety}분 여유를 두려면 ‘추천 (${safety}분 여유)’ 탭을 보세요.` : ''}`;
+  if (props.category === 'recommended') return safety ? `${deadline}보다 ${safety}분 이상 일찍 도착하는 조건입니다.` : '도착 여유가 0분이라 ‘가장 늦게 출발’과 같은 경로입니다.';
   return '';
 });
 // 수집 시간 밖 안내(서버 planner.COLLECTION_NOTE)는 경고 상자가 아니라 상태 줄에 작게. 경고 상자는 실제 주의할 것만
@@ -62,7 +62,7 @@ function feedNote(session) {
       <div v-else-if="!result" class="empty-state"><span aria-hidden="true">◷</span><div><h3>경로를 검색해 주세요</h3><p>출발역·도착역과 시각을 설정하면 검색 결과가 표시됩니다.</p></div></div>
       <template v-else>
         <div v-if="notices.length" class="calculation-notice" role="note"><p v-for="warning in notices" :key="warning">{{ warning }}</p></div>
-        <p v-if="result.status === 'unreachable'" class="form-error">목표 시각에 도착하는 열차 조합을 찾지 못해 '최소 시간' 경로를 보여드려요.</p>
+        <p v-if="result.status === 'unreachable'" class="form-error">목표 시각에 도착하는 열차 조합을 찾지 못해 '가장 빨리 도착' 경로를 보여드려요.</p>
         <div class="journey-tabs" role="group" aria-label="경로 정렬"><button v-for="(label, key) in labels" :key="key" type="button" :aria-pressed="category === key" @click="emit('select-category', key)">{{ label }}</button></div>
         <p v-if="tabNote" class="tab-note">{{ tabNote }}</p>
         <div v-if="routes.length" class="journey-options">
