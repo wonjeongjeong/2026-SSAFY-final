@@ -17,6 +17,7 @@ for path in (str(REPO_ROOT), str(WEB_ROOT), str(REPO_ROOT / 'src')):
 from network import NETWORK  # noqa: E402
 from planner import KST, recommend  # noqa: E402
 from remote_snapshot import snapshot  # noqa: E402
+from station_timetable import station_timetable  # noqa: E402
 from trip_tracking import update_trip  # noqa: E402
 
 MAX_BODY_BYTES = 16_384
@@ -71,6 +72,15 @@ def network(request):
 @require_GET
 def collector(request):
     return json_response(snapshot())
+
+
+@require_GET
+def station_departures(request):
+    # 역 시간표: 지금부터 1시간 안에 떠나는 열차 (노선·방향별, 실시간 보정 포함)
+    try:
+        return json_response(station_timetable(request.GET.get('station', '')))
+    except ValueError as error:
+        return json_error(str(error), 400)
 
 
 def post_json(view):

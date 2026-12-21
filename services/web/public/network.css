@@ -113,3 +113,37 @@
 #subway-map .station.is-capsule:hover .capsule-inner, #subway-map .station.is-capsule:focus .capsule-inner { fill: #dff0cf; stroke: #dff0cf; }
 #subway-map .station.is-capsule.is-selected .capsule-outer { fill: #193b31; stroke: #193b31; stroke-width: 20; }
 #subway-map .station.is-capsule.is-selected .capsule-inner { fill: #d9f6a6; stroke: #d9f6a6; }
+/* 역 메뉴: 역을 누르면 그 자리에 출발지로 / 도착지로 / 시간표 */
+.map-hint { font-size: 11px; color: #8a978e; }
+.station-menu { position: absolute; z-index: 6; width: 190px; transform: translateX(-50%); background: #fff; border: 1px solid #dfe7dc; border-radius: 12px; box-shadow: 0 10px 30px #1c382e2e; padding: 6px; }
+.station-menu.above { transform: translate(-50%, -100%); }
+.station-menu-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; padding: 7px 8px 8px; border-bottom: 1px solid #eef2ec; margin-bottom: 4px; }
+.station-menu-head b { font-size: 14px; }
+.station-menu-head span { display: flex; gap: 3px; flex-wrap: wrap; justify-content: flex-end; }
+.station-menu-head .line-dot { width: auto; min-width: 18px; height: 18px; padding: 0 4px; border-radius: 9px; font-size: 9px; font-style: normal; }
+.station-menu button { display: flex; align-items: center; gap: 9px; width: 100%; padding: 9px 8px; border: 0; border-radius: 8px; background: transparent; font-size: 13px; font-weight: 600; text-align: left; color: #19313b; }
+.station-menu button:hover, .station-menu button:focus-visible { background: #eef6e8; outline: none; }
+.menu-mark { display: inline-grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; background: #eef2ec; color: #5d6c63; font-size: 11px; font-weight: 700; }
+.menu-mark.origin { background: #d9f6a6; color: #19313b; }
+.menu-mark.destination { background: #19313b; color: #d9f6a6; }
+/* 역 시간표 창 */
+.timetable-dialog { max-width: 560px; max-height: min(86vh, 860px); overflow: auto; }
+.timetable-dialog h2 { margin-bottom: 6px; }
+.timetable-meta { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; font-size: 12px; color: #84918f; margin: 0 0 16px; }
+.timetable-meta .text-button { margin-left: auto; font-size: 12px; }
+.timetable-empty { display: flex; align-items: center; gap: 10px; padding: 22px; border: 1px dashed #dce4d5; border-radius: 12px; color: #84918f; font-size: 13px; }
+.timetable-groups { display: grid; gap: 12px; }
+.timetable-group { border: 1px solid #e4ebe0; border-radius: 12px; padding: 12px 14px; }
+.timetable-group h3 { display: flex; align-items: center; gap: 8px; margin: 0 0 8px; font-size: 14px; }
+.timetable-group h3 .line-dot { width: auto; min-width: 22px; height: 22px; padding: 0 6px; border-radius: 11px; font-size: 11px; }
+.timetable-group ol { list-style: none; margin: 0; padding: 0; }
+.timetable-group li { display: grid; grid-template-columns: 52px 62px 1fr auto; align-items: center; gap: 8px; padding: 7px 0; border-top: 1px solid #f0f3ee; font-size: 13px; }
+.timetable-group li:first-child { border-top: 0; }
+.timetable-group li strong { font-size: 16px; font-variant-numeric: tabular-nums; }
+.timetable-left { color: #188b64; font-weight: 700; font-size: 12px; }
+.timetable-destination em { margin-left: 6px; padding: 1px 5px; border-radius: 4px; background: #fdecea; color: #c0392b; font-style: normal; font-size: 10px; font-weight: 700; }
+.timetable-group small { font-size: 11px; color: #9aa59d; text-align: right; }
+.timetable-group small.is-live { color: #188b64; font-weight: 700; }
+.timetable-actions { display: flex; gap: 8px; margin-top: 18px; }
+.timetable-actions .search-button { justify-content: center; }
+.timetable-actions .search-button.is-light { background: #eef6e8; color: #19313b; }

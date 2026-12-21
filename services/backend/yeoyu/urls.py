@@ -7,6 +7,7 @@ urlpatterns = [
     path('api/health', views.health, name='health'),
     path('api/network', views.network, name='network'),
     path('api/collector', views.collector, name='collector'),
+    path('api/station-timetable', views.station_departures, name='station-timetable'),
     path('api/recommendations', views.recommendations, name='recommendations'),
     path('api/trip/update', views.trip_update, name='trip-update'),
 ]

@@ -8,13 +8,14 @@ import NetworkMap from './components/NetworkMap.vue';
 import CollectorPanel from './components/CollectorPanel.vue';
 import SiteFooter from './components/SiteFooter.vue';
 import MethodDialog from './components/MethodDialog.vue';
+import StationTimetable from './components/StationTimetable.vue';
 import ToastNotice from './components/ToastNotice.vue';
 
 function localInput(date) {
   return new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Seoul', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false }).format(date).replace(' ', 'T');
 }
 const state = reactive({
-  network: null, origin: null, destination: null, selection: 'origin',
+  network: null, origin: null, destination: null,
   // timeMode: 'arrive' = deadline은 목표 도착 시각, 'depart' = deadline 칸이 출발 시각
   timeMode: 'arrive', deadline: localInput(new Date(Date.now() + 120 * 60_000)),
   safetyMinutes: 5, transferExtraMinutes: 2, skipTrains: 0, maxTransfers: 3, transferOverrides: {},
@@ -23,6 +24,7 @@ const state = reactive({
   tripSession: null, tripBusy: false, tripError: '', toast: '',
 });
 const aboutDialog = ref(null);
+const timetableDialog = ref(null);
 const resultsSection = ref(null);
 let requestNumber = 0, refreshTimer, collectorTimer, toastTimer;
 let searchController = null;
@@ -72,15 +74,13 @@ function setTimeMode(mode) {
 }
 // 자동 갱신: 도착 기준은 목표 시각 전까지, 출발 기준은 계속 (지난 출발 시각은 서버가 '지금'으로 본다)
 function canRefresh() { return state.hasSearched && (state.timeMode === 'depart' || new Date(state.deadline) > new Date()); }
-function setSelection(which) { state.selection = which; }
-function selectStation(id) {
+// 노선도·시간표 창의 역 메뉴: { id, role: 'origin' | 'destination' }
+function selectStation({ id, role }) {
   if (!id || !stationById.value.has(id)) return;
-  if (state.selection === 'origin') setOrigin(id); else setDestination(id);
-  if (state.selection === 'origin') state.selection = 'destination';
+  if (role === 'origin') setOrigin(id); else setDestination(id);
 }
 function resetSelection() {
   setOrigin(null); setDestination(null);
-  state.selection = 'origin';
 }
 function swapStations() {
   const previous = state.origin;
@@ -266,13 +266,14 @@ onUnmounted(() => {
           :origin-name="originName" :destination-name="destinationName" :network="state.network" :busy="state.busy"
           :update-note="state.updateNote" :trip-session="state.tripSession" :trip-error="state.tripError" @select-category="chooseCategory"
           @select-trip="selectTrip" @refresh="refreshNow" @start-trip="startTrip" @stop-trip="stopTrip" @advance-trip="advanceTrip" />
-        <NetworkMap :network="state.network" :origin="state.origin" :destination="state.destination" :trip="selectedTrip" :selection="state.selection"
-          :observations="state.observations" @select-station="selectStation" @select-mode="setSelection" @reset-selection="resetSelection" />
+        <NetworkMap :network="state.network" :origin="state.origin" :destination="state.destination" :trip="selectedTrip"
+          :observations="state.observations" @select-station="selectStation" @show-timetable="timetableDialog?.open($event)" @reset-selection="resetSelection" />
         <CollectorPanel :data="state.collectorData" :status="state.collectorStatus" :error="state.collectorError" :network="state.network" />
       </div>
     </div>
     <SiteFooter @open-about="aboutDialog?.open()" />
   </main>
   <MethodDialog ref="aboutDialog" />
+  <StationTimetable ref="timetableDialog" :network="state.network" @select-station="selectStation" />
   <ToastNotice :message="state.toast" />
 </template>

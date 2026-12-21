@@ -1,14 +1,16 @@
 <script setup>
-import { computed, ref, watch } from 'vue';
+import { computed, nextTick, ref, watch } from 'vue';
 
-const props = defineProps({ network: Object, origin: String, destination: String, trip: Object, selection: String, observations: { type: Array, default: () => [] } });
-const emit = defineEmits(['select-station', 'select-mode', 'reset-selection']);
+const props = defineProps({ network: Object, origin: String, destination: String, trip: Object, observations: { type: Array, default: () => [] } });
+const emit = defineEmits(['select-station', 'show-timetable', 'reset-selection']);
 const svg = ref(null);
 const focusLine = ref(null);
 const zoom = ref(1);
 const center = ref({ x: 1550, y: 1050 });
 const drag = ref(null);
 const justDragged = ref(false);
+const menu = ref(null);   // 역을 누르면 뜨는 메뉴 { id, x, y, above }
+const menuRef = ref(null);
 const expressLines = new Set(['GTX-A']);
 const viewBox = computed(() => {
   const width = (props.network?.map.width || 3100) / zoom.value;
@@ -107,7 +109,25 @@ function pointerUp() {
   drag.value = null;
   svg.value?.classList.remove('dragging');
 }
-function selectStation(id) { if (!justDragged.value) emit('select-station', id); }
+// 역을 누르면 그 자리에 메뉴(출발지로 / 도착지로 / 시간표). 예전의 '출발역 선택·도착역 선택' 모드 버튼 대신
+function openMenu(event) {
+  const target = event.target.closest('[data-station]');
+  if (!target || justDragged.value) { menu.value = null; return; }
+  const box = target.getBoundingClientRect(), frame = svg.value.parentElement.getBoundingClientRect();
+  const above = box.bottom - frame.top + 190 > frame.height;   // 아래 공간이 모자라면 역 위에 띄운다
+  menu.value = { id: target.dataset.station, above,
+    x: Math.min(Math.max(box.left + box.width / 2 - frame.left, 100), frame.width - 100),
+    y: above ? box.top - frame.top - 8 : box.bottom - frame.top + 8 };
+  nextTick(() => menuRef.value?.querySelector('button')?.focus({ preventScroll: true }));
+}
+function chooseMenu(action) {
+  const id = menu.value?.id;
+  menu.value = null;
+  if (!id) return;
+  if (action === 'timetable') emit('show-timetable', id); else emit('select-station', { id, role: action });
+}
+const menuStation = computed(() => props.network?.stations.find((station) => station.id === menu.value?.id));
+watch([zoom, center], () => { menu.value = null; });
 watch(() => props.network, (network) => { if (network) center.value = { x: network.map.width / 2, y: network.map.height / 2 }; }, { immediate: true });
 // 새 경로가 보이면 그 경로에 맞춰 확대. 15초 갱신으로 같은 경로가 다시 오면 그대로 둔다(사용자가 옮긴 지도 유지)
 const routeKey = computed(() => (props.trip?.legs || []).map((leg) => `${leg.line_id}:${leg.stations.join('>')}`).join('|'));
@@ -123,9 +143,9 @@ watch(routeKey, (key) => {
     <div class="map-header"><div><div class="map-kicker">CAPITAL AREA · 19 LINES</div><h2 id="map-title">선택한 경로를 지도에서</h2></div>
       <div id="line-filters" class="map-header-right" role="group" aria-label="노선별 확대 보기"><button type="button" class="all-lines" :aria-pressed="!focusLine" @click="focus(null)">전체</button><button v-for="line in network?.lines || []" :key="line.id" type="button" :aria-pressed="focusLine === line.id" :aria-label="`${line.name} 전체 보기`" :title="`${line.name} · ${line.station_count}개 역`" :style="{ '--line-color': line.color, '--line-text': line.text_color || '#ffffff' }" @click="focus(line.id)">{{ lineLabel(line.id) }}</button></div>
     </div>
-    <div class="map-toolbar"><div class="selection-mode" role="group" aria-label="노선도 선택 대상"><button type="button" :class="{ active: selection === 'origin' }" :aria-pressed="selection === 'origin'" @click="$emit('select-mode', 'origin')">출발역 선택</button><button type="button" :class="{ active: selection === 'destination' }" :aria-pressed="selection === 'destination'" @click="$emit('select-mode', 'destination')">도착역 선택</button></div><button class="text-button" id="reset-selection" type="button" @click="$emit('reset-selection')">선택 초기화 ↺</button></div>
-    <div class="map-viewport" id="map-viewport"><svg ref="svg" id="subway-map" :class="{ 'has-route': trip, 'line-focus': focusLine, 'just-dragged': justDragged }" :viewBox="viewBox" role="img" aria-labelledby="svg-title svg-desc" @click="selectStation($event.target.closest('[data-station]')?.dataset.station)" @keydown.enter="selectStation($event.target.closest('[data-station]')?.dataset.station)" @keydown.space.prevent="selectStation($event.target.closest('[data-station]')?.dataset.station)" @wheel.prevent="zoomBy($event.deltaY < 0 ? 1.08 : 1 / 1.08)" @pointerdown="pointerDown" @pointermove="pointerMove" @pointerup="pointerUp" @pointercancel="pointerUp">
-      <title id="svg-title">수도권 지하철 19개 노선 전체 노선도</title><desc id="svg-desc">노선 번호를 누르면 해당 노선 전체를 확대합니다. 역을 선택하면 출발역이나 도착역으로 지정됩니다.</desc>
+    <div class="map-toolbar"><span class="map-hint">역을 누르면 출발지·도착지 선택과 시간표를 볼 수 있어요</span><button class="text-button" id="reset-selection" type="button" @click="$emit('reset-selection')">선택 초기화 ↺</button></div>
+    <div class="map-viewport" id="map-viewport"><svg ref="svg" id="subway-map" :class="{ 'has-route': trip, 'line-focus': focusLine, 'just-dragged': justDragged }" :viewBox="viewBox" role="img" aria-labelledby="svg-title svg-desc" @click="openMenu($event)" @keydown.enter="openMenu($event)" @keydown.space.prevent="openMenu($event)" @wheel.prevent="zoomBy($event.deltaY < 0 ? 1.08 : 1 / 1.08)" @pointerdown="pointerDown" @pointermove="pointerMove" @pointerup="pointerUp" @pointercancel="pointerUp">
+      <title id="svg-title">수도권 지하철 19개 노선 전체 노선도</title><desc id="svg-desc">노선 번호를 누르면 해당 노선 전체를 확대합니다. 역을 누르면 출발지·도착지로 고르거나 그 역의 열차 시간표를 볼 수 있습니다.</desc>
       <g id="base-lines"><template v-for="line in network?.lines || []" :key="line.id"><polyline v-for="(path, index) in line.paths" :key="`${line.id}-${index}`" class="base-line" :class="{ 'is-muted': focusLine && focusLine !== line.id }" :data-line="line.id" :stroke="line.color" :points="pointString(path)"/><polyline v-for="(path, index) in expressLines.has(line.id) ? line.paths : []" :key="`express-${line.id}-${index}`" class="base-line express-center" :data-line="line.id" stroke="#fff" :points="pointString(path)"/></template></g>
       <g id="route-lines"><polyline v-for="(leg, index) in trip?.legs || []" :key="`casing-${index}`" class="route-casing" :points="routePoints(leg)"/><polyline v-for="(leg, index) in trip?.legs || []" :key="index" class="route-line" :stroke="network.lines.find((line) => line.id === leg.line_id)?.color" :points="routePoints(leg)"/></g>
       <g id="station-layer"><g v-for="station in network?.stations || []" :key="station.id" class="station" :class="{ 'is-transfer': station.lines.length > 1, 'is-capsule': shapeFor(station), 'is-selected': station.id === origin || station.id === destination, 'on-route': routeStations.has(station.id), 'line-muted': focusLine && !station.lines.includes(focusLine) }" :data-station="station.id" :transform="`translate(${station.x} ${station.y})`" role="button" tabindex="0" :aria-label="`${station.name}, ${station.lines.map(lineName).join('·')}${station.id === origin ? ', 출발역' : station.id === destination ? ', 도착역' : ''}`">
@@ -135,7 +155,7 @@ watch(routeKey, (key) => {
         <g v-if="station.id === origin || station.id === destination" class="station-badge" transform="translate(-29 -65)"><rect width="58" height="30" rx="8"/><path d="M24 30l5 7 5-7" fill="#19313b"/><text x="29" y="21" text-anchor="middle">{{ station.id === origin ? '출발' : '도착' }}</text></g>
       </g></g>
       <g id="train-layer"><g v-for="(train, index) in trains" :key="`${train.line.id}-${train.train_no}-${index}`" class="observed-train" :class="{ stale: train.stale }" :transform="`translate(${train.x} ${train.y})`"><title>{{ train.line.name }} {{ train.train_no }} · {{ train.station_name }} · 관측 {{ train.observed_at }} / 수집 {{ train.collected_at }}</title><rect width="13" height="10" rx="3" :fill="train.line.color" :stroke="train.express ? '#d32e32' : 'white'" :stroke-width="train.express ? 2.5 : 1.5"/></g></g>
-    </svg><div class="zoom-controls"><button type="button" aria-label="노선도 확대" @click="zoomBy(1.2)">+</button><span id="zoom-label">{{ Math.round(zoom * 100) }}%</span><button type="button" aria-label="노선도 축소" @click="zoomBy(1 / 1.2)">−</button><button type="button" aria-label="노선도 전체 보기" @click="focus(null)">⛶</button></div><div id="station-popup" class="station-popup" hidden></div></div>
+    </svg><div v-if="menu" ref="menuRef" class="station-menu" :class="{ above: menu.above }" :style="{ left: `${menu.x}px`, top: `${menu.y}px` }" role="menu" :aria-label="`${menuStation?.name || ''} 역 메뉴`" @keydown.esc="menu = null"><div class="station-menu-head"><b>{{ menuStation?.name }}</b><span><i v-for="line in menuStation?.lines || []" :key="line" class="line-dot" :style="{ background: network.lines.find((row) => row.id === line)?.color, color: network.lines.find((row) => row.id === line)?.text_color || '#fff' }">{{ /^\d+$/.test(line) ? line : network.lines.find((row) => row.id === line)?.name }}</i></span></div><button type="button" role="menuitem" @click="chooseMenu('origin')"><span class="menu-mark origin">출</span>출발지로 선택</button><button type="button" role="menuitem" @click="chooseMenu('destination')"><span class="menu-mark destination">도</span>도착지로 선택</button><button type="button" role="menuitem" @click="chooseMenu('timetable')"><span class="menu-mark">◷</span>열차 시간표 보기</button></div><div class="zoom-controls"><button type="button" aria-label="노선도 확대" @click="zoomBy(1.2)">+</button><span id="zoom-label">{{ Math.round(zoom * 100) }}%</span><button type="button" aria-label="노선도 축소" @click="zoomBy(1 / 1.2)">−</button><button type="button" aria-label="노선도 전체 보기" @click="focus(null)">⛶</button></div><div id="station-popup" class="station-popup" hidden></div></div>
     <div class="map-footer"><span><i class="map-train-dot"></i><span id="network-summary">{{ network ? `${network.lines.length}개 노선 · ${network.stations.length}개 역 · 지선 포함${network.map.credit ? ` · ${network.map.credit}` : ''}` : '노선도를 불러오는 중' }}</span></span><span id="observed-summary">{{ observations.length ? `실제 관측 위치 ${trains.length}건` : '지도 열차는 최근 저장 위치' }}</span></div>
   </section>
 </template>
