@@ -15,7 +15,7 @@ function localInput(date) {
 }
 const state = reactive({
   network: null, origin: null, destination: null, selection: 'origin',
-  deadline: localInput(new Date(Date.now() + 120 * 60_000)), allowTransfer: true,
+  deadline: localInput(new Date(Date.now() + 120 * 60_000)),
   safetyMinutes: 5, transferExtraMinutes: 2, skipTrains: 0, maxTransfers: 3, transferOverrides: {},
   result: null, busy: false, searching: false, formError: '', updateNote: '', category: 'fastest', selectedKey: null,
   hasSearched: false, observations: [], collectorData: null, collectorStatus: '연결 중…', collectorError: '',
@@ -110,7 +110,7 @@ async function search({ scroll = false } = {}) {
   searchController = controller;
   const params = {
     origin: state.origin, destination: state.destination, deadline: state.deadline,
-    allow_transfer: state.allowTransfer, safety_minutes: Number(state.safetyMinutes),
+    allow_transfer: true, safety_minutes: Number(state.safetyMinutes),
     transfer_extra_minutes: Number(state.transferExtraMinutes), boarding_seconds: 30,
     skip_trains: Number(state.skipTrains), max_transfers: Number(state.maxTransfers),
     transfer_overrides: state.transferOverrides,
@@ -240,10 +240,10 @@ onUnmounted(() => {
     <IntroBanner />
     <div class="workspace">
       <PlannerSidebar :network="state.network" :origin="state.origin" :destination="state.destination" :deadline="state.deadline"
-        :allow-transfer="state.allowTransfer" :safety-minutes="state.safetyMinutes" :max-transfers="state.maxTransfers"
+        :safety-minutes="state.safetyMinutes" :max-transfers="state.maxTransfers"
         :transfer-extra-minutes="state.transferExtraMinutes" :skip-trains="state.skipTrains" :transfer-overrides="state.transferOverrides"
         :form-error="state.formError" :searching="state.searching" @update:origin="setOrigin" @update:destination="setDestination" @update:deadline="setDeadline"
-        @update:allow-transfer="state.allowTransfer = $event; invalidate()" @update:safety-minutes="state.safetyMinutes = $event; invalidate()"
+        @update:safety-minutes="state.safetyMinutes = $event; invalidate()"
         @update:max-transfers="state.maxTransfers = $event; invalidate()" @update:transfer-extra-minutes="state.transferExtraMinutes = $event; invalidate()"
         @update:skip-trains="state.skipTrains = $event; invalidate()" @update:transfer-overrides="state.transferOverrides = $event; invalidate()"
         @set-deadline="setDeadlineAfter" @search="search" @toast="notify" />

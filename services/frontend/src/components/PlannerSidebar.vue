@@ -3,12 +3,12 @@ import { computed, ref, watch } from 'vue';
 
 const props = defineProps({
   network: { type: Object, default: null }, origin: String, destination: String,
-  deadline: String, allowTransfer: Boolean, safetyMinutes: Number, maxTransfers: Number,
+  deadline: String, safetyMinutes: Number, maxTransfers: Number,
   transferExtraMinutes: Number, skipTrains: Number, transferOverrides: { type: Object, default: () => ({}) },
   formError: String, searching: Boolean,
 });
 const emit = defineEmits([
-  'update:origin', 'update:destination', 'update:deadline', 'update:allowTransfer',
+  'update:origin', 'update:destination', 'update:deadline',
   'update:safetyMinutes', 'update:maxTransfers', 'update:transferExtraMinutes',
   'update:skipTrains', 'update:transferOverrides', 'search',
   'set-deadline', 'toast',
@@ -123,8 +123,6 @@ function applyOverride() {
         <div class="time-shortcuts"><button v-for="minutes in [60, 90, 120]" :key="minutes" type="button"
           :class="{ active: shortcutActive(minutes) }" :data-offset="minutes"
           @click="emit('set-deadline', minutes)">{{ minutes === 60 ? '1시간 뒤' : minutes === 90 ? '1시간 반 뒤' : '2시간 뒤' }}</button></div>
-        <label class="toggle-row" for="transfer"><span>환승 경로 함께 비교<small>일반·급행·지선·행선지 반영</small></span>
-          <input id="transfer" type="checkbox" :checked="allowTransfer" @change="emit('update:allowTransfer', $event.target.checked)"><span class="switch" aria-hidden="true"></span></label>
         <div class="option-fields">
           <label for="safety">목표 도착 여유<select id="safety" :value="safetyMinutes" @change="emit('update:safetyMinutes', Number($event.target.value))"><option value="0">추가 여유 없음</option><option value="3">3분</option><option value="5">5분</option><option value="10">10분</option></select></label>
           <label for="max-transfers">최대 환승<select id="max-transfers" :value="maxTransfers" @change="emit('update:maxTransfers', Number($event.target.value))"><option value="1">1회</option><option value="2">2회</option><option value="3">3회</option><option value="4">4회</option></select></label>
