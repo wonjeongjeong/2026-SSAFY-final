@@ -29,7 +29,10 @@ class DelayStatsJobTests(unittest.TestCase):
         # 방향 키는 이 작업의 DIRECTION 규칙 하나뿐이라 추천 코드가 같은 키로 찾는다.
         source = (Path(__file__).resolve().parents[1] / 'src' / 'subway_collect' / 'stream_state.py').read_text(encoding='utf-8')
         self.assertIn('FROM delay_stats WHERE window_days=30', source)
-        self.assertNotIn('FROM delays d', source)
+        # delays는 최근 30분 열차 확인(known_positions)에만 읽는다. 30일치를 직접 묶는 계산은 없어야 한다.
+        for heavy in ("interval '30 days'", 'timedelta(days=30)'):
+            self.assertNotIn(heavy, source)
+        self.assertIn('PROGRESS_RETENTION_SECONDS = 1800', source)
 
     def test_source_query_preserves_scheduled_minute(self):
         query = delay_stats.source_query(date(2026, 12, 17))
