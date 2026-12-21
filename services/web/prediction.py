@@ -28,6 +28,54 @@ def number_keys(number):
     return result
 
 
+def close_passed_boardings(copies,index,feed,now_ts,anchors):
+    """A fresh, uniquely identified train position overrides a historical forecast.
+
+    Positions establish progress, not an exact arrival event/ETA. In particular,
+    do not guess 2-line prefix substitutions for an unverified position number.
+    """
+    progress={}
+    def keep(run,i,observed,departed,station):
+        old=progress.get(run['id'])
+        if old and (observed<old['observed'] or i<old['index']): return
+        if old and i==old['index']: departed=departed or old['departed']
+        progress[run['id']]={'index':i,'observed':observed,'departed':departed,'station':station}
+    for run in copies:
+        for i,anchor in anchors.get(run['id'],{}).items():
+            if anchor['position']:
+                keep(run,i,anchor['observed'],anchor.get('departed',False),run['stops'][i]['station'])
+    for row in feed.get('positions',[]) if feed.get('available') else []:
+        observed=parse_time(row.get('recptnDt'))
+        status=str(row.get('trainSttus'))
+        if observed is None or not -5<=now_ts-observed<=90 or status not in ('0','1','2'): continue
+        line=BY_LINE_NAME.get(row.get('line')) or API_IDS.get(str(row.get('subwayId')))
+        sid=station_id(line,row.get('statnNm'))
+        direction=str(row.get('updnLine'))
+        if not sid or direction not in ('0','1'): continue
+        candidates={run['id']:run for key in number_keys(row.get('trainNo')) for run in index.get((line,key),[])}
+        matches=[]
+        for run in candidates.values():
+            if run['direction']!=direction: continue
+            destination=normalized(row.get('statnTnm'))
+            if destination and destination!=normalized(run['destination']): continue
+            for i,stop in enumerate(run['stops']):
+                scheduled=stop['scheduled_departure'] if status=='2' else stop['scheduled_arrival']
+                if stop['station']==sid and abs(observed-scheduled)<=1200:
+                    matches.append((run,i))
+        if len(matches)==1:
+            run,i=matches[0];keep(run,i,observed,status=='2',sid)
+    closed=0
+    for run in copies:
+        latest=progress.get(run['id'])
+        if not latest: continue
+        run['live_progress']=latest
+        end=latest['index']+(1 if latest['departed'] else 0)
+        for stop in run['stops'][:end]:
+            if stop['can_board']: closed+=1
+            stop['can_board']=False
+    return closed
+
+
 def apply_live(runs,feed,now):
     now_ts=now.timestamp();index=defaultdict(list)
     historical={}
@@ -138,10 +186,8 @@ def apply_live(runs,feed,now):
         if previous is None or observed>previous['observed']:
             schedule=stop['scheduled_departure'] if row.get('_departure') else stop['scheduled_arrival']
             delta=predicted-schedule
-            average=stop.get('delay_seconds',0)
-            if abs(delta-average)<180:
-                continue
-            anchors[run['id']][i]={'delta':delta,'observed':observed,'predicted':stop['scheduled_arrival']+delta,'position':bool(row.get('_position'))}
+            anchors[run['id']][i]={'delta':delta,'observed':observed,'predicted':stop['scheduled_arrival']+delta,
+                'position':bool(row.get('_position')),'departed':bool(row.get('_departure'))}
     for run in copies:
         values=anchors.get(run['id'])
         if not values: continue
@@ -163,4 +209,5 @@ def apply_live(runs,feed,now):
                 basis=('live_position' if values[i].get('position') else 'live_eta') if i in values and abs(arrival-values[i]['predicted'])<1 else 'live_projection',
                 delay_seconds=round(arrival-stop['scheduled_arrival']),observed_at=datetime.fromtimestamp(anchor['observed'],KST).isoformat())
             previous_departure=departure
+    stats['passed_boardings']=close_passed_boardings(copies,index,feed,now_ts,anchors)
     return copies,stats

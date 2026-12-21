@@ -118,3 +118,10 @@ button:disabled { cursor: not-allowed; }
   .map-viewport { aspect-ratio: 31 / 25; min-height: 300px; max-height: none; }
   .live-status > span { flex: 1 1 220px; min-width: 0; }
 }
+.timetable-train-no {
+  display: block;
+  margin-top: 3px;
+  font-size: 11px;
+  color: #496761;
+  font-variant-numeric: tabular-nums;
+}

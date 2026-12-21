@@ -15,7 +15,7 @@ WINDOW_MINUTES = 60   # 지금부터 이 시간 안에 떠나는 열차
 PER_GROUP = 4         # 노선·방향마다 보여 줄 열차 수
 LINE_ORDER = {line: i for i, line in enumerate(LINES)}
 BASIS_LABEL = {'live_eta': '실시간', 'live_position': '실시간', 'live_projection': '실시간',
-               'historical_average': '평소 지연 반영', 'timetable': '시간표'}
+               'historical_average': '평소 지연 반영', 'historical_projection': '앞 구간 지연 반영', 'timetable': '시간표'}
 
 
 def build_index(runs):
@@ -78,11 +78,14 @@ def station_timetable(station, now=None, runs=None, feed=None, minutes=WINDOW_MI
                 'scheduled_at': datetime.fromtimestamp(scheduled, KST).isoformat(),
                 'delay_minutes': round((stop['departure'] - scheduled) / 60),
                 'basis': BASIS_LABEL.get(stop.get('basis'), '시간표'), 'destination': run['destination'],
-                'express': run['express'], 'train_no': run['number']})
+                'express': run['express'], 'train_no': run['number'],'trip_id':run['id'],
+                'basis_code':stop.get('basis'),'observed_at':stop.get('observed_at'),
+                'live_progress':run.get('live_progress')})
     result = []
     for (line, direction, toward), trains in sorted(groups.items(), key=lambda item: (LINE_ORDER.get(item[0][0], 99), item[0][1], item[0][2])):
         trains.sort(key=lambda t: (t['scheduled_at'], t['departure_at']))   # 시간표 순서
         result.append({'line_id': line, 'line_name': LINES[line]['name'], 'direction': direction,
                        'toward': toward, 'trains': trains[:PER_GROUP]})
     return {'station': station, 'name': STATIONS[station]['name'], 'as_of': now.isoformat(), 'minutes': minutes,
-            'live': {'available': bool(feed.get('available')), 'used_anchors': stats['used_anchors']}, 'groups': result}
+            'live': {'available': bool(feed.get('available')), 'used_anchors': stats['used_anchors'],
+                     'passed_boardings':stats.get('passed_boardings',0)}, 'groups': result}

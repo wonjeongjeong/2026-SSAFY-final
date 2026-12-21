@@ -8,6 +8,40 @@ from test_planner import DAY, IDS, run
 
 
 class StationTimetableTests(unittest.TestCase):
+    def test_past_train_is_removed_even_if_historical_average_moves_it_into_future(self):
+        now=DAY.replace(hour=7,minute=51)
+        first=run('2','2001',[('사당','07:35'),('교대','07:45'),('강남','07:50'),('역삼','07:53'),('선릉','07:56')])
+        next_train=run('2','2003',[('강남','08:00'),('역삼','08:03'),('선릉','08:06')])
+        feed={'available':True,'source':'kafka_redis','positions':[{'line':'2호선','trainNo':'2001',
+              'statnNm':'역삼','statnTnm':'선릉','updnLine':'1','trainSttus':'0','recptnDt':now.isoformat()}],
+              'historical_delays':[{'line':'2호선','station_name':'강남','direction':'1','dow':'TUE',
+                                   'hour':'07','minute':'50','samples':4,'delay_seconds':600}]}
+        result=station_timetable(IDS['강남'],now=now,runs=[first,next_train],feed=feed)
+        trains=[t for group in result['groups'] for t in group['trains']]
+        self.assertEqual([t['train_no'] for t in trains],['2003'])
+        self.assertGreater(result['live']['passed_boardings'],0)
+        # A departure at this station also closes boarding here.
+        feed['positions'][0].update(statnNm='강남',trainSttus='2')
+        result=station_timetable(IDS['강남'],now=now,runs=[first,next_train],feed=feed)
+        self.assertEqual([t['train_no'] for g in result['groups'] for t in g['trains']],['2003'])
+
+    def test_progress_requires_unique_same_train_and_direction(self):
+        now=DAY.replace(hour=7,minute=51)
+        first=run('2','2001',[('강남','07:50'),('역삼','07:53'),('선릉','07:56')])
+        position={'line':'2호선','trainNo':'2001','statnNm':'역삼','statnTnm':'선릉',
+                  'updnLine':'0','trainSttus':'0','recptnDt':now.isoformat()}
+        feed={'available':True,'source':'kafka_redis','positions':[position],
+              'historical_delays':[{'line':'2호선','station_name':'강남','direction':'1','dow':'TUE',
+                                   'hour':'07','minute':'50','samples':4,'delay_seconds':600}]}
+        for changed in ({'updnLine':'0'},{'updnLine':'1','trainNo':'3001'}):
+            position.update(changed)
+            result=station_timetable(IDS['강남'],now=now,runs=[first],feed=feed)
+            self.assertEqual(sum(len(g['trains']) for g in result['groups']),1)
+        position.update(updnLine='1',trainNo='2001')
+        other=copy.deepcopy(first);other['id']+='-other'
+        result=station_timetable(IDS['강남'],now=now,runs=[first,other],feed=feed)
+        self.assertEqual(result['live']['passed_boardings'],0)
+
     def setUp(self):
         self.now = DAY.replace(hour=7, minute=30)
         self.runs = [

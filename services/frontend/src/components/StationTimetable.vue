@@ -62,10 +62,10 @@ defineExpose({ open, close });
       <section v-for="group in data.groups" :key="`${group.line_id}-${group.direction}-${group.toward}`" class="timetable-group">
         <h3><b class="line-dot" :style="{ background: line(group.line_id).color, color: line(group.line_id).text_color || '#fff' }">{{ badge(group.line_id) }}</b>{{ group.toward }} 방면</h3>
         <ol>
-          <li v-for="train in group.trains" :key="`${train.train_no}-${train.departure_at}`">
+          <li v-for="train in group.trains" :key="`${train.trip_id || train.train_no}-${train.scheduled_at}`">
             <strong>{{ time(train.scheduled_at || train.departure_at) }}</strong>
             <span class="timetable-left">{{ minutesLeft(train.departure_at) ? `${minutesLeft(train.departure_at)}분 뒤` : '곧 출발' }}</span>
-            <span class="timetable-destination">{{ train.destination }}행<em v-if="train.express">급행</em></span>
+            <span class="timetable-destination">{{ train.destination }}행 <span class="timetable-train-no">{{ train.train_no }}열차</span><em v-if="train.express">급행</em></span>
             <small :class="{ 'is-live': train.basis === '실시간' }">{{ train.basis }}{{ train.delay_minutes > 0 ? ` · ${train.delay_minutes}분 늦음 · ${time(train.departure_at)} 예상` : '' }}</small>
           </li>
         </ol>
