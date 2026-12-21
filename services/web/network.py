@@ -14,11 +14,19 @@ from line_catalog import EXTRA_LINES
 
 SOURCE_URL='https://www.seoulmetro.co.kr/kr/getLineData.do'
 SOURCE=json.loads(Path(__file__).with_name('metro_source.json').read_text(encoding='utf-8'))
-COLORS={'1':'#1552a0','2':'#16a675','3':'#e47b24','4':'#258ed1',
-        '5':'#9664c7','6':'#b48237','7':'#727e35','8':'#df5b85'}
+# 노선 표준 색 (서울 지하철 공식 노선 색, 위키백과 Module:Adjacent stations/Seoul Metropolitan Subway 값)
+COLORS={'1':'#0052a4','2':'#00a84d','3':'#ef7c1c','4':'#00a4e3',
+        '5':'#996cac','6':'#cd7c2f','7':'#747f00','8':'#e6186c'}
 SOURCE_KEYS={str(n):f'{n+1}-{n}' for n in range(1,10)}
 SOURCE_KEYS.update({identifier:row[0] for identifier,row in EXTRA_LINES.items()})
-COLORS['9']='#b39b70'
+COLORS['9']='#bdb092'
+
+
+def text_color(background):
+    """노선 배지 글자색: 기본은 흰색(실제 안내판처럼), 노랑·연두처럼 아주 밝은 색만 짙은 남색."""
+    channels=[int(background[i:i+2],16)/255 for i in (1,3,5)]
+    r,g,b=[c/12.92 if c<=0.03928 else ((c+0.055)/1.055)**2.4 for c in channels]
+    return '#19313b' if 0.2126*r+0.7152*g+0.0722*b>0.4 else '#ffffff'
 COLORS.update({identifier:row[2] for identifier,row in EXTRA_LINES.items()})
 
 
@@ -227,7 +235,7 @@ def make_network():
     lines=[]
     for number in COLORS:
         ids=list(dict.fromkeys(source_lists[number]))
-        lines.append(dict(id=number,name=f'{number}호선' if number.isdigit() else EXTRA_LINES[number][1],color=COLORS[number],stations=ids,
+        lines.append(dict(id=number,name=f'{number}호선' if number.isdigit() else EXTRA_LINES[number][1],color=COLORS[number],text_color=text_color(COLORS[number]),stations=ids,
                           loop=number=='2',paths=drawings[number],
                           patterns=[p['id'] for p in patterns if p['line_id']==number],station_count=len(ids)))
     return dict(stations=list(stations.values()),lines=lines,patterns=patterns,edges=edges,

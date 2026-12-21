@@ -112,7 +112,7 @@ function applyOverride() {
                     type="button" class="suggestion" :class="{ highlighted: index === highlighted }" role="option"
                     :aria-selected="index === highlighted" @mousedown.prevent @click="choose(which, item)">
                     {{ item.name }}<small><b v-for="line in item.lines" :key="line" class="line-dot"
-                      :style="{ background: network.lines.find((row) => row.id === line)?.color || '#66776a' }">{{ line.match(/^\d+$/) ? line : lineName(line) }}</b></small>
+                      :style="{ background: network.lines.find((row) => row.id === line)?.color || '#66776a', color: network.lines.find((row) => row.id === line)?.text_color || '#ffffff' }">{{ line.match(/^\d+$/) ? line : lineName(line) }}</b></small>
                   </button>
                   <div v-if="!suggestions(which).length" class="no-suggestions">지원하는 역을 찾을 수 없어요.</div>
                 </div>

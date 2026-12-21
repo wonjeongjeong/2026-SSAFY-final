@@ -15,7 +15,7 @@
   border: 1px solid var(--line-color, #dfe7dc);
   border-radius: 13px;
   background: var(--line-color, #f3f7ee);
-  color: white;
+  color: var(--line-text, white);
   font-size: 11px;
   font-weight: 700;
   transition: box-shadow .2s, transform .2s;
