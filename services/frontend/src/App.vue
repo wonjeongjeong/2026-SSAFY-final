@@ -17,7 +17,7 @@ const state = reactive({
   network: null, origin: null, destination: null, selection: 'origin',
   deadline: localInput(new Date(Date.now() + 120 * 60_000)), allowTransfer: true,
   safetyMinutes: 5, transferExtraMinutes: 2, skipTrains: 0, maxTransfers: 3, transferOverrides: {},
-  result: null, busy: false, formError: '', updateNote: '', category: 'fastest', selectedKey: null,
+  result: null, busy: false, searching: false, formError: '', updateNote: '', category: 'fastest', selectedKey: null,
   hasSearched: false, observations: [], collectorData: null, collectorStatus: '연결 중…', collectorError: '',
   tripSession: null, tripBusy: false, tripError: '', toast: '',
 });
@@ -51,6 +51,7 @@ function invalidate() {
   searchController?.abort();
   searchController = null;
   state.busy = false;
+  state.searching = false;
   state.hasSearched = false;
   state.result = null;
   state.selectedKey = null;
@@ -77,14 +78,9 @@ function swapStations() {
   state.destination = previous;
   invalidate();
 }
-function quickRoute({ origin, destination, offset }) {
-  state.origin = origin;
-  state.destination = destination;
-  state.allowTransfer = true;
-  state.deadline = localInput(new Date(Date.now() + offset * 60_000));
-  state.selection = 'origin';
-  invalidate();
-  search();
+// 휴대폰에서는 버튼을 누르자마자 결과 영역(계산 중 안내가 보이는 곳)으로 내려간다
+function scrollToResults() {
+  if (window.innerWidth < 781) resultsSection.value?.$el.scrollIntoView({ behavior: 'smooth', block: 'start' });
 }
 function chooseCategory(category) {
   state.category = category;
@@ -94,7 +90,8 @@ function selectTrip(key) { state.selectedKey = key; }
 
 async function search({ scroll = false } = {}) {
   if (state.tripSession) return updateTrip();
-  if (state.busy) return;
+  // 자동 갱신이 도는 중에 버튼을 누르면: 같은 조건의 계산이므로 그 결과를 기다리되 '찾는 중'을 보여준다
+  if (state.busy) { if (scroll) { state.searching = true; scrollToResults(); } return; }
   if (!state.origin || !state.destination) {
     state.formError = '출발역과 도착역을 목록에서 선택해 주세요.';
     return;
@@ -104,6 +101,8 @@ async function search({ scroll = false } = {}) {
   if (!(deadlineMs > Date.now())) { state.formError = '도착 시각은 지금 이후로 선택해 주세요.'; return; }
   if (deadlineMs > Date.now() + 7 * 86_400_000) { state.formError = '도착 시각은 7일 이내로 선택해 주세요.'; return; }
   state.busy = true;
+  state.searching = scroll;   // scroll=true는 버튼으로 누른 검색 (15초 자동 갱신 때는 버튼 모양을 바꾸지 않는다)
+  if (scroll) scrollToResults();
   state.formError = '';
   state.hasSearched = true;
   const request = ++requestNumber;
@@ -129,7 +128,6 @@ async function search({ scroll = false } = {}) {
       state.updateNote = change ? `이전 계산보다 가장 빠른 도착이 ${Math.abs(change)}분 ${change > 0 ? '늦어졌습니다' : '빨라졌습니다'}.` : '최신 열차 정보를 반영했습니다.';
     } else state.updateNote = '';
     try { localStorage.setItem('yeoyu-route', JSON.stringify({ origin: state.origin, destination: state.destination })); } catch { /* storage may be disabled */ }
-    if (scroll && window.innerWidth < 781) resultsSection.value?.$el.scrollIntoView({ behavior: 'smooth', block: 'start' });
   } catch (error) {
     if (request !== requestNumber) return;
     state.formError = error.message;
@@ -137,6 +135,7 @@ async function search({ scroll = false } = {}) {
   } finally {
     if (request === requestNumber) {
       state.busy = false;
+      state.searching = false;
       searchController = null;
     }
   }
@@ -243,11 +242,11 @@ onUnmounted(() => {
       <PlannerSidebar :network="state.network" :origin="state.origin" :destination="state.destination" :deadline="state.deadline"
         :allow-transfer="state.allowTransfer" :safety-minutes="state.safetyMinutes" :max-transfers="state.maxTransfers"
         :transfer-extra-minutes="state.transferExtraMinutes" :skip-trains="state.skipTrains" :transfer-overrides="state.transferOverrides"
-        :form-error="state.formError" @update:origin="setOrigin" @update:destination="setDestination" @update:deadline="setDeadline"
+        :form-error="state.formError" :searching="state.searching" @update:origin="setOrigin" @update:destination="setDestination" @update:deadline="setDeadline"
         @update:allow-transfer="state.allowTransfer = $event; invalidate()" @update:safety-minutes="state.safetyMinutes = $event; invalidate()"
         @update:max-transfers="state.maxTransfers = $event; invalidate()" @update:transfer-extra-minutes="state.transferExtraMinutes = $event; invalidate()"
         @update:skip-trains="state.skipTrains = $event; invalidate()" @update:transfer-overrides="state.transferOverrides = $event; invalidate()"
-        @set-deadline="setDeadlineAfter" @quick-route="quickRoute" @search="search" @toast="notify" />
+        @set-deadline="setDeadlineAfter" @search="search" @toast="notify" />
       <div class="content-column">
         <JourneyResults ref="resultsSection" :result="state.result" :routes="routes" :category="state.category" :selected-key="state.selectedKey"
           :origin-name="originName" :destination-name="destinationName" :network="state.network" :busy="state.busy"

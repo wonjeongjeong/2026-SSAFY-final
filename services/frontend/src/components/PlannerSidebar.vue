@@ -5,12 +5,12 @@ const props = defineProps({
   network: { type: Object, default: null }, origin: String, destination: String,
   deadline: String, allowTransfer: Boolean, safetyMinutes: Number, maxTransfers: Number,
   transferExtraMinutes: Number, skipTrains: Number, transferOverrides: { type: Object, default: () => ({}) },
-  formError: String,
+  formError: String, searching: Boolean,
 });
 const emit = defineEmits([
   'update:origin', 'update:destination', 'update:deadline', 'update:allowTransfer',
   'update:safetyMinutes', 'update:maxTransfers', 'update:transferExtraMinutes',
-  'update:skipTrains', 'update:transferOverrides', 'search', 'quick-route',
+  'update:skipTrains', 'update:transferOverrides', 'search',
   'set-deadline', 'toast',
 ]);
 
@@ -84,12 +84,6 @@ function applyOverride() {
   emit('update:transferOverrides', { ...props.transferOverrides, [`${place.id}:${from.id}:${to.id}`]: Math.round(minutes * 60) });
   emit('toast', '해당 방향의 환승 이동시간을 적용했어요.');
 }
-
-function quickRoute(originName, destinationName, offset) {
-  const origin = props.network?.stations.find((item) => item.name === originName);
-  const destination = props.network?.stations.find((item) => item.name === destinationName);
-  if (origin && destination) emit('quick-route', { origin: origin.id, destination: destination.id, offset });
-}
 </script>
 
 <template>
@@ -136,14 +130,12 @@ function quickRoute(originName, destinationName, offset) {
           <label for="max-transfers">최대 환승<select id="max-transfers" :value="maxTransfers" @change="emit('update:maxTransfers', Number($event.target.value))"><option value="1">1회</option><option value="2">2회</option><option value="3">3회</option><option value="4">4회</option></select></label>
         </div>
         <p v-if="formError" id="form-error" class="form-error" role="alert">{{ formError }}</p>
-        <button type="submit" class="search-button" id="search-button" :disabled="!network">실제 열차로 경로 찾기 <span>↗</span></button>
+        <button type="submit" class="search-button" id="search-button" :class="{ 'is-searching': searching }" :disabled="!network || searching" :aria-busy="searching">
+          <template v-if="searching">경로를 찾는 중…<span class="button-spinner" aria-hidden="true"></span></template>
+          <template v-else>실제 열차로 경로 찾기 <span>↗</span></template></button>
       </form>
       <p class="form-footnote">출발역 승강장에 지금 도착해 있는 조건으로 계산합니다.</p>
     </section>
-    <section class="quick-card"><h3>다른 길도 비교해 보세요 <span>↗</span></h3><div class="quick-routes">
-      <button type="button" @click="quickRoute('대곡', '역삼', 120)"><span>대곡 <b>→</b> 역삼</span><small>GTX·지하철 경로 비교</small></button>
-      <button type="button" @click="quickRoute('왕십리', '강남', 90)"><span>왕십리 <b>→</b> 강남</span><small>여러 노선의 연결 비교</small></button>
-    </div></section>
     <details class="simulation-settings" open><summary><span>⌘</span> 환승과 혼잡 대기 조건</summary><div class="simulation-body">
       <label class="setting-label" for="transfer-extra">환승 이동 후 추가 여유<select id="transfer-extra" :value="transferExtraMinutes" @change="emit('update:transferExtraMinutes', Number($event.target.value))"><option value="0">0분</option><option value="1">1분</option><option value="2">2분</option><option value="3">3분</option><option value="5">5분</option></select></label>
       <p>공식 최단 환승시간 또는 명시한 가정에 더합니다. 모든 탑승에 승차 여유 30초를 둡니다.</p>

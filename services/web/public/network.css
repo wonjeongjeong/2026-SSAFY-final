@@ -68,6 +68,10 @@
 #subway-map .station .station-badge text { font-size: 16px; stroke: none; }
 #subway-map .route-line { stroke-width: 13px; }
 #subway-map .train-marker { transform-box: fill-box; }
+/* 버튼으로 검색한 동안: 평소(짙은 남색)와 확실히 다른 초록 + 도는 표시, 다시 누를 수 없음 */
+.search-button.is-searching, .search-button.is-searching:hover { background: #188b64; color: #fff; opacity: 1; cursor: progress; transform: none; }
+.search-button .button-spinner { width: 16px; height: 16px; border: 2.5px solid #ffffff59; border-top-color: #fff; border-radius: 50%; animation: button-spin .8s linear infinite; }
+@keyframes button-spin { to { transform: rotate(360deg); } }
 .simulation-body #delay-controls > label {
   display: flex;
   align-items: center;
