@@ -1,4 +1,4 @@
-from datetime import date
+from datetime import date, datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
 import sys
@@ -6,10 +6,24 @@ import unittest
 from unittest.mock import Mock
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'src'))
-from subway_collect.stream_state import minute_history, HISTORY_COLUMNS
+from subway_collect.stream_state import minute_history, known_positions, HISTORY_COLUMNS
 
 
 class MinuteHistoryTests(unittest.TestCase):
+    def test_progress_query_keeps_latest_train_identity_without_creating_eta(self):
+        current=datetime(2026,12,21,18,0,tzinfo=timezone.utc)
+        store=SimpleNamespace(db=Mock())
+        store.db.execute.return_value=iter([
+            ('2호선','2345','1',current.isoformat(),'{"trainNo":"wrong","recptnDt":"old","trainSttus":"2"}')])
+        rows=known_positions(store,current)
+        self.assertEqual(rows[0]['trainNo'],'2345')
+        self.assertEqual(rows[0]['recptnDt'],current.isoformat())
+        self.assertEqual(rows[0]['trainSttus'],'2')
+        query,params=store.db.execute.call_args.args
+        self.assertIn('DISTINCT ON (line,train_no,direction)',query)
+        self.assertEqual((params[3]-params[2]).total_seconds(),1805)
+        self.assertNotIn('delay_seconds',rows[0])
+
     def test_history_is_grouped_by_weekday_without_losing_minutes(self):
         store=SimpleNamespace(db=Mock())
         store.db.execute.return_value=iter([

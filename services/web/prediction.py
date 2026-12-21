@@ -29,7 +29,7 @@ def number_keys(number):
 
 
 def close_passed_boardings(copies,index,feed,now_ts,anchors):
-    """A fresh, uniquely identified train position overrides a historical forecast.
+    """Uniquely identified physical progress overrides a historical forecast.
 
     Positions establish progress, not an exact arrival event/ETA. In particular,
     do not guess 2-line prefix substitutions for an unverified position number.
@@ -44,10 +44,12 @@ def close_passed_boardings(copies,index,feed,now_ts,anchors):
         for i,anchor in anchors.get(run['id'],{}).items():
             if anchor['position']:
                 keep(run,i,anchor['observed'],anchor.get('departed',False),run['stops'][i]['station'])
-    for row in feed.get('positions',[]) if feed.get('available') else []:
+    positions=[(row,90) for row in feed.get('positions',[]) if feed.get('available')]
+    positions.extend((row,1800) for row in feed.get('known_positions',[]))
+    for row,max_age in positions:
         observed=parse_time(row.get('recptnDt'))
         status=str(row.get('trainSttus'))
-        if observed is None or not -5<=now_ts-observed<=90 or status not in ('0','1','2'): continue
+        if observed is None or not -5<=now_ts-observed<=max_age or status not in ('0','1','2'): continue
         line=BY_LINE_NAME.get(row.get('line')) or API_IDS.get(str(row.get('subwayId')))
         sid=station_id(line,row.get('statnNm'))
         direction=str(row.get('updnLine'))

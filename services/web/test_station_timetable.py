@@ -8,6 +8,23 @@ from test_planner import DAY, IDS, run
 
 
 class StationTimetableTests(unittest.TestCase):
+    def test_feed_gap_does_not_resurrect_a_confirmed_passed_train(self):
+        now=DAY.replace(hour=7,minute=56)
+        train=run('2','2001',[('강남','07:50'),('역삼','07:53'),('선릉','07:56')])
+        position={'line':'2호선','trainNo':'2001','statnNm':'역삼','statnTnm':'선릉',
+                  'updnLine':'1','trainSttus':'0','recptnDt':now.replace(minute=51).isoformat()}
+        feed={'available':False,'known_positions':[position],
+              'historical_delays':[{'line':'2호선','station_name':'강남','direction':'1','dow':'TUE',
+                                   'hour':'07','minute':'50','samples':4,'delay_seconds':600}]}
+        result=station_timetable(IDS['강남'],now=now,runs=[train],feed=feed)
+        self.assertEqual(result['groups'],[])
+        self.assertGreater(result['live']['passed_boardings'],0)
+        # A different train or expired observation cannot close boarding.
+        for changes in ({'trainNo':'3001'}, {'trainNo':'2001','recptnDt':now.replace(minute=20).isoformat()}):
+            position.update(changes)
+            result=station_timetable(IDS['강남'],now=now,runs=[train],feed=feed)
+            self.assertEqual(sum(len(g['trains']) for g in result['groups']),1)
+
     def test_past_train_is_removed_even_if_historical_average_moves_it_into_future(self):
         now=DAY.replace(hour=7,minute=51)
         first=run('2','2001',[('사당','07:35'),('교대','07:45'),('강남','07:50'),('역삼','07:53'),('선릉','07:56')])

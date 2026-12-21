@@ -1,5 +1,6 @@
 """Source-time ordered serving state; Redis writes precede Kafka commits."""
 import argparse
+from datetime import timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import logging
@@ -113,6 +114,8 @@ def snapshot(cache, current=None, store=None):
 
 
 HISTORY_REFRESH_SECONDS = 300
+PROGRESS_REFRESH_SECONDS = 15
+PROGRESS_RETENTION_SECONDS = 1800
 HISTORY_COLUMNS = ('line', 'station_name', 'direction', 'dow', 'hour', 'minute',
                    'delay_seconds', 'samples', 'p50_seconds', 'p90_seconds')
 
@@ -132,10 +135,38 @@ def minute_history(store):
     return {'by_day': by_day, 'stat_date': stat_date, 'ready': stat_date is not None}
 
 
+def known_positions(store, current):
+    """Retain physical progress through feed gaps; never use this as a live ETA."""
+    cursor = store.db.execute(
+        "SELECT DISTINCT ON (line,train_no,direction) line,train_no,direction,observed_at,payload_json "
+        "FROM positions WHERE date_kst IN (?,?) AND observed_at>=? AND observed_at<=? "
+        "AND quality IN ('ok','fresh') "
+        "ORDER BY line,train_no,direction,observed_at DESC,id DESC",
+        (current.date(), (current-timedelta(days=1)).date(),
+         current-timedelta(seconds=PROGRESS_RETENTION_SECONDS), current+timedelta(seconds=5)))
+    return [{**(json.loads(payload) if isinstance(payload,str) else payload),
+             'line':line, 'trainNo':number, 'updnLine':direction,
+             'recptnDt':observed.isoformat() if hasattr(observed,'isoformat') else observed}
+            for line,number,direction,observed,payload in cursor]
+
+
 def serve(cache, port, store):
     # 과거 지연(delay_stats)은 뒤에서 5분마다 다시 읽고, 요청에는 직전 결과를 바로 준다.
     # 배치가 새 날짜를 쓰면 다음 갱신 때 따라간다.
     history_cache={'by_day':{}, 'stat_date':None, 'ready':False}
+    progress_cache=[]
+
+    def refresh_progress():
+        nonlocal progress_cache
+        # Separate connection: history refresh must not block progress updates.
+        progress_store=Store(store.root,initialize=False)
+        while True:
+            try:
+                progress_cache=known_positions(progress_store,now())
+            except Exception:
+                logging.exception('Train progress refresh failed; keeping previous observations')
+            time.sleep(PROGRESS_REFRESH_SECONDS)
+    threading.Thread(target=refresh_progress, name='progress-refresh', daemon=True).start()
 
     def refresh_history():
         nonlocal history_cache
@@ -156,6 +187,7 @@ def serve(cache, port, store):
             try:
                 current=now()
                 value=snapshot(cache,current)
+                value['known_positions']=progress_cache
                 query=parse_qs(url.query)
                 days=query.get('history_days',[current.strftime('%a').upper()])[0].split(',')
                 if not days or any(day not in ('MON','TUE','WED','THU','FRI','SAT','SUN') for day in days):
