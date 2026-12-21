@@ -13,14 +13,16 @@ the line pair, so the arriving line is part of the key. Each run is its own
 that overtake others need no FIFO assumption.
 
 Alternatives: the best journey of every round (fewer rides vs. faster) plus
-re-runs that exclude one line of the best journey, filtered by the same
-"close to the best" rule as the previous search.
+re-runs that forbid changing trains at a transfer station already used
+(then at the stations of the alternatives found), and re-runs without one line
+of the best journey; filtered by the same "close to the best" rule as the
+previous search. A bounded number of re-runs keeps the cost small.
 
 The search engine is chosen once at import: RAPTOR by default, the previous
 round search (journey_search.Search) with SEARCH_ENGINE=legacy.
 """
 from bisect import bisect_left, bisect_right
-from collections import defaultdict
+from collections import defaultdict, deque
 import math
 import os
 
@@ -70,11 +72,11 @@ class RaptorSearch(Search):
         return self.policy.get(station, from_line, to_line, from_dir, to_dir)['total_seconds']
 
     # ------------------------------------------------------------------ forward
-    def _forward(self, origin, destination, initial_line, initial_direction, excluded):
+    def _forward(self, origin, destination, initial_line, initial_direction, excluded, blocked, bound=INF):
         seed = (origin, initial_line, initial_direction)
         best = {seed: self.now}
         rounds = [{seed: (self.now, None)}]
-        target = INF
+        target = bound  # alternatives: nothing arriving later than this is useful
         for k in range(1, self.max_transfers + 2):
             previous = rounds[-1]
             by_station = defaultdict(list)
@@ -97,6 +99,8 @@ class RaptorSearch(Search):
                         continue
                     chosen = None
                     for key, time in labels:
+                        if key[1] is not None and station in blocked:
+                            continue  # no change of trains here (alternative search)
                         ready = time + self._transfer(station, key[1], run['line'], key[2], run['direction'])
                         if (chosen is None or ready < chosen[0]) and self.can_board(run, stop, ready):
                             chosen = (ready, key)
@@ -124,13 +128,13 @@ class RaptorSearch(Search):
         return rounds
 
     # ----------------------------------------------------------------- backward
-    def _backward(self, origin, destination, safety_seconds, excluded):
+    def _backward(self, origin, destination, safety_seconds, excluded, blocked, bound=-INF):
         seed = (destination, None, None)
         start_time = self.deadline - safety_seconds
         earliest_board = self.now + self.policy.boarding_seconds
         best = {seed: start_time}
         rounds = [{seed: (start_time, None)}]
-        target = -INF
+        target = bound  # alternatives: nothing departing earlier than this is useful
         for k in range(1, self.max_transfers + 2):
             previous = rounds[-1]
             by_station = defaultdict(list)
@@ -153,6 +157,8 @@ class RaptorSearch(Search):
                         continue
                     chosen = None
                     for key, time in labels:
+                        if key[1] is not None and station in blocked:
+                            continue  # no change of trains here (alternative search)
                         if key[1] is None:
                             ok = stop['arrival'] <= time
                         else:
@@ -196,11 +202,14 @@ class RaptorSearch(Search):
             legs.append(leg(run, i, j))
         return legs if backwards else legs[::-1]
 
-    def _journeys(self, origin, destination, backwards, safety_seconds, initial_line, initial_direction, excluded):
+    def _journeys(self, origin, destination, backwards, safety_seconds, initial_line, initial_direction,
+                  excluded=frozenset(), blocked=frozenset(), bound=None):
         if backwards:
-            rounds = self._backward(origin, destination, safety_seconds, excluded)
+            rounds = self._backward(origin, destination, safety_seconds, excluded, blocked,
+                                    -INF if bound is None else bound)
         else:
-            rounds = self._forward(origin, destination, initial_line, initial_direction, excluded)
+            rounds = self._forward(origin, destination, initial_line, initial_direction, excluded, blocked,
+                                   INF if bound is None else bound)
         found = []
         endpoint = origin if backwards else destination
         for k in range(1, len(rounds)):
@@ -215,35 +224,55 @@ class RaptorSearch(Search):
             found.append(self._legs(rounds, k, key, backwards))
         return found
 
+    MAX_ALTERNATIVE_RUNS = 8   # extra RAPTOR runs spent on alternatives per search
+
     def search(self, origin, destination, backwards=False, safety_seconds=0,
                initial_line=None, initial_direction=None):
         if origin == destination:
             return []
-        journeys = self._journeys(origin, destination, backwards, safety_seconds,
-                                  initial_line, initial_direction, frozenset())
-        if not journeys:
-            return []
         values = {}
-        for legs in journeys:
-            values.setdefault(signature(legs), self.summarize(legs))
-        best = min(values.values(), key=lambda r: (-r['board_ts'] if backwards else r['arrive_ts'], r['transfers']))
-        # Alternatives: forbid one line of the best journey at a time.
-        for line in dict.fromkeys(l['line_id'] for l in best['legs']):
-            for legs in self._journeys(origin, destination, backwards, safety_seconds,
-                                       initial_line, initial_direction, frozenset({line})):
+
+        bound = None
+
+        def collect(excluded, blocked, alternative=True):
+            journeys = self._journeys(origin, destination, backwards, safety_seconds,
+                                      initial_line, initial_direction, excluded, blocked, bound)
+            for legs in journeys:
+                if alternative and self.revisits(legs):
+                    continue  # detours through a station already passed are not shown as alternatives
                 values.setdefault(signature(legs), self.summarize(legs))
-        values = list(values.values())
-        best = min(values, key=lambda r: (-r['board_ts'] if backwards else r['arrive_ts'], r['transfers']))
+            return journeys
+
+        if not collect(frozenset(), frozenset(), alternative=False):
+            return []
+        rank = lambda r: (-r['board_ts'] if backwards else r['arrive_ts'], r['transfers'])
+        best = min(values.values(), key=rank)
         tolerance = max(self.ALT_MIN_SECONDS, self.ALT_RATIO * (best['arrive_ts'] - best['board_ts']))
 
         def similar(r):
             gap = best['board_ts'] - r['board_ts'] if backwards else r['arrive_ts'] - best['arrive_ts']
             return gap <= tolerance and r['transfers'] <= best['transfers'] + 1
 
-        alternatives = sorted((r for r in values if r is not best and similar(r)),
+        # alternative runs only keep journeys inside the tolerance (strict bound, +-1 s)
+        bound = best['board_ts'] - tolerance - 1 if backwards else best['arrive_ts'] + tolerance + 1
+
+        # Alternatives: forbid changing trains at a used transfer station (then at the
+        # stations of what that finds), then drop one line of the best journey.
+        queue = deque((frozenset(), frozenset({l['origin']})) for l in best['legs'][1:])
+        queue.extend((frozenset({line}), frozenset()) for line in dict.fromkeys(l['line_id'] for l in best['legs']))
+        seen = set(queue)
+        for _ in range(self.MAX_ALTERNATIVE_RUNS):
+            if not queue or sum(1 for r in values.values() if r is not best and similar(r)) >= self.ALT_MAX:
+                break
+            excluded, blocked = queue.popleft()
+            for legs in collect(excluded, blocked):
+                for change in legs[1:]:
+                    option = (excluded, blocked | {change['origin']})
+                    if option not in seen:
+                        seen.add(option); queue.append(option)
+        alternatives = sorted((r for r in values.values() if r is not best and similar(r)),
                               key=(lambda r: -r['board_ts']) if backwards else (lambda r: r['arrive_ts']))
         return [best] + alternatives[:self.ALT_MAX]
-
 
 def selected_search():
     """SEARCH_ENGINE=legacy keeps the previous search as a quick fallback."""

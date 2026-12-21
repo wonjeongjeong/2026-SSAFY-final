@@ -33,7 +33,8 @@ const routes = computed(() => {
   const result = state.result;
   if (!result) return [];
   if (state.category !== 'fewest') return result.routes?.[state.category] || [];
-  return [...(result.routes?.fastest || []), ...(result.fewer_transfers || [])]
+  // 서버는 fewer_transfers를 경로 하나(객체)로 보낸다: 목록으로 펼치면 'is not iterable' 오류
+  return [...(result.routes?.fastest || []), ...(result.fewer_transfers ? [result.fewer_transfers] : [])]
     .filter((trip, index, list) => list.findIndex((item) => item.route_key === trip.route_key) === index)
     .sort((a, b) => a.transfers - b.transfers || a.arrive_ts - b.arrive_ts);
 });
