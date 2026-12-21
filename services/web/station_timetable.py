@@ -34,6 +34,17 @@ def day_index(day_text):
     return build_index(base_runs(day_text)[0])
 
 
+def service_days(now):
+    # 운행일은 새벽 6시 전이면 전날 (자정 넘은 막차), 그 시각의 첫차를 위해 오늘 것도 본다
+    return sorted({(now - timedelta(days=1 if now.hour < 6 else 0)).date(), now.date()})
+
+
+def warm(now=None):
+    """웹이 켜질 때 미리 읽기: 지금 쓰는 운행일의 시간표(추천과 같은 캐시)와 역별 목록.
+    첫 요청 때 어차피 읽는 것만 읽어서 메모리는 늘지 않는다 (하루치 약 270MB/일꾼, 다음 날까지 읽으면 +70MB)."""
+    for day in service_days(now or datetime.now(KST)): day_index(day.isoformat())
+
+
 def nearby_runs(index, station, low, high):
     """그 역에서 low~high 사이에 떠나는 운행만 (시각 목록에서 이분 탐색)."""
     times, runs = index.get(station, ([], []))
@@ -47,9 +58,7 @@ def station_timetable(station, now=None, runs=None, feed=None, minutes=WINDOW_MI
     # 이 역에서 탈 수 있고(종착이 아님) 시간 안에 떠나는 운행만 실시간 보정 (앞뒤 20분 여유: 지연으로 들어오는 열차)
     low, high = start - 1200, end + 1200
     if runs is None:
-        # 운행일은 새벽 6시 전이면 전날 (자정 넘은 막차), 그 시각의 첫차를 위해 오늘 것도 본다
-        days = {(now - timedelta(days=1 if now.hour < 6 else 0)).date(), now.date()}
-        indexes = [day_index(day.isoformat()) for day in sorted(days)]
+        indexes = [day_index(day.isoformat()) for day in service_days(now)]
     else:
         indexes = [build_index(runs)]   # 테스트처럼 운행을 직접 줄 때
     # 한 운행이 이 역을 두 번 지나도(순환선) 한 번만
