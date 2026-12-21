@@ -12,6 +12,7 @@
 
 ## 환경
 - 코드: Mac `~/SSAFY/2026-SSAFY-final` → GitHub `wonjeongjeong/2026-SSAFY-final` (main)
+  - 12/21부터 Windows PC(`C:\Users\SSAFY\Desktop\2026-SSAFY-final`)에서도 작업. 커밋은 저장소 전용 작성자 설정, push는 사용자가 직접
 - 서버: `ssh subway-collector` (EC2 m7i-flex.large, 3.37.51.10), 경로 `~/2026-SSAFY-final`
 - DB: PostgreSQL 16 도커 `subway-postgres` (127.0.0.1:5432), 접속 정보는 서버 `.env`의 DATABASE_URL
   - 조회: `sudo docker exec -i subway-postgres psql -U subway -d subway -c "..."`
@@ -97,7 +98,12 @@
 - 웹 (12/19 팀원이 Django + Vue로 옮김, 124ff03):
   - `services/backend/`: Django API (`/api/network`, `/api/recommendations`, `/api/collector`, `/api/trip/update`). DRF는 안 씀(JsonResponse)
   - `services/frontend/`: Vue 3 화면. 빌드 결과는 `services/backend/static-src/`(git 제외). CSS·favicon은 `services/web/public/`을 가져다 씀
-  - `services/web/`: 추천 계산 모듈(planner·journey_search·prediction·transfers·timetable_data), 노선도 `metro_map.json`(서울시 공식 노선도 배치)
+  - `services/web/`: 추천 계산 모듈(planner·raptor·journey_search·prediction·transfers·timetable_data), 노선도 `metro_map.json`(서울시 공식 노선도 배치)
+    - 경로 탐색 (12/21): `raptor.py`의 RAPTOR (논문 Delling 외 2012을 보고 직접 구현, 외부 라이브러리 없음). 옛 방식 `journey_search.py`는 되돌리기용으로 남김
+      - 빠른 도착 = 앞으로 RAPTOR, 늦은 출발 = 거꾸로 RAPTOR. 대안 = 최선 경로의 환승역을 하나씩 막고 다시 계산(최대 8번, 3개)·노선 제외, 최선보다 허용 범위 넘게 느리거나 되돌아가는 경로는 버림
+      - 되돌리기: 서버 `config/django.env`에 `SEARCH_ENGINE=legacy` → `sudo systemctl restart subway-web`
+      - 응답의 `fewer_transfers`는 목록이 아니라 경로 하나(객체)
+    - gunicorn: sync 일꾼 2개, timeout 60초. 느린 요청 2개가 일꾼을 다 잡으면 뒤 요청(health 포함)이 줄 서서 기다린다
     - 추천: 목표 도착 시각은 지금~7일(`LIMIT_DAYS`), 목표 4시간 전부터 역산(`WINDOW`). 화면 입력칸도 같은 범위
     - 웹 시간표는 **평일만** 내보낸다(`sync_web_timetable.py`). 주말·공휴일 추천은 안 됨 → 평일 출퇴근 서비스라 그대로 두기로 함(12/19)
 - 웹은 팀원과 같이 고친다. 고치기 전에 `git fetch`로 팀원 커밋을 먼저 받는다. 실시간 열차 데이터 형식(Redis `subway:live:v1:*`, `/snapshot`)은 유지한다
@@ -158,15 +164,39 @@
   Windows 수집 실행 파일 7개, 옛 문서 4개(4-week-service-plan·operations·live-route-draft·proposal-text). 필요하면 git 기록(02f967d)에서 되살림
   - 도착 시각 입력칸: 지금~7일만 고를 수 있게(min·max + 검색 전 확인)
 
+## 해결함 (12/21)
+- 08:20 출근 시간 "경로 추천 결과가 안 나옴" (휴대폰: 스피너 멈추고 그대로, PC: 스피너만 돎)
+  - 원인 ① 화면 버그: 검색 중에 입력을 바꾸면 `busy`가 풀리지 않아 이후 검색 버튼이 아무 요청도 안 보냄
+    (nginx 기록: 수집기 조회는 계속되는데 추천 POST 0건). 메모리·스왑은 원인 아님(08:20 스왑 입출력 거의 0, OOM 없음)
+    → 팀원 `1bb0d5c`(진행 중 요청 취소 + busy 해제, 12:33 서버 반영). 헤드리스 크롬으로 PC·휴대폰 크기 재현 후 해결 확인
+  - 원인 ② 느린 탐색: 옛 방식은 추천 1회에 부분 경로 54만~70만 개를 만들어 4~18초. 끊긴 요청이 일꾼을 잡아 health도 34.9초 대기
+    → RAPTOR로 교체 (`05f296a`, `10dbf61`, 14:04 서버 반영)
+- RAPTOR 검증: 무작위 150쌍 최선 경로 = 옛 방식, 탈 수 없는 경로 0, 대안 겹침 88%. 이어 타기 60/60 같음
+  - 서버 추천 중앙값 9.0초 → 1.3초(최대 4.3초), 부하 중 health 2.3초
+  - 오늘 아침 실시간 지연 재생(07:16·08:20·08:50, DB delays로 Redis 스냅샷 재구성, 읽기만): 30/30 같음, 실시간 보정 구간 포함, 약 8배 빠름
+  - 새절→역삼 대안 1개(6→2)였던 것 → 4개(6|2, 6|4|2, 6|경의중앙|2, 6|3|2)
+- '환승 적은 경로' 탭 오류 `(d.fewer_transfers || []) is not iterable` (124ff03부터, 15초 자동 갱신마다 '갱신 실패') → App.vue 수정 (`10dbf61`)
+- 서버 반영 확인: `02f967d`·`f6d712f`·`1bb0d5c`·`10dbf61` (웹 HEAD 10dbf61)
+- Flink 실데이터 확인 (14:26, 읽기만): 12/19 15:35부터 계속 실행, 재시작·예외 0, 체크포인트 2,811번 실패 0, Kafka 밀림 0,
+  오늘 도착 41,813 = 지연 41,813, TM 로그 오류 0, 메모리 TM 1.04GB + JM 153MB
+  - 도착·지연은 수집기도 같은 ID로 쓰고 있어 DB만으로는 Flink 결과를 따로 구분할 수 없다 (일치 검증은 12/17 재생)
+  - 옛 Python 소비자 그룹 `subway-state-v1`은 꺼 둬서 Kafka 밀림이 계속 쌓임(약 34만) → 정상
+- 교체 ②는 **발표 후로 미룸** (12/21 결정): 수집기 도착 판정은 끌 설정이 없고 위치 저장 함수 안에 있음(`derive.py` save_positions),
+  지연 계산은 `maintenance.py` 프로세스 → 끄려면 수집기 코드 수정. 발표에서는 "Flink가 실시간 처리, 전환 기간이라 옛 처리가 백업으로 병행"
+
 ## 지금 풀 문제
 1. 공항철도: 검암 출발 운행 제외 중, 나머지 약 5% 어긋남
 2. 표준데이터 적재 때 번호가 겹치는 운행을 건너뜀 (skipped_number_clash) → 건수 확인 후 재적재 여부 결정
-3. 서버 반영 확인 (12/19 push, 서버 반영은 사용자·팀원이 함): `02f967d`·`f6d712f`
-   - `git pull` → Vue 빌드 → `restart subway-web` 했는지, 달력에서 지난 날짜가 막히는지, 7일 뒤 추천, 서버 추천 시간(목표 5~6초)
+3. 12/22 06:30~09:30 출근 시간 실사용 확인 (RAPTOR + 실시간 지연, 추천 시간, 오류 로그). 문제가 있으면 20:30 뒤 `SEARCH_ENGINE=legacy`로 되돌리기
 4. `reclassify_arrivals`가 '나중에 수집된' 위치까지 봐서 first_seen을 event_observation으로 바꿈 (12/17 4건, 지연 영향 없음). Flink는 고침
 5. web 테스트 5개 실패 (팀원에게 전달함): prediction 4개(`services/web/prediction.py` 180초 조건과 테스트 기대값 다름), `test_remote_snapshot` 1개(7c8eb72부터)
 6. `services/web/live_gateway_remote.py`(Mac 개발용 SSH 조회)에 30일 지연 직접 집계 쿼리가 남음 → `delay_stats` 읽기로 (팀원에게 전달함)
-7. 추천이 아직 몇 초 걸림(서버 5~6초 예상). 더 줄이려면 `journey_search.py`의 `leg()`·`revisits()` 반복 계산을 줄인다 (12/19 프로파일)
+7. (제안만, 승인 전) 추천 관련 남은 개선
+   - nginx 로그에 `$request_time`·`$upstream_response_time` 추가, 추천 1회마다 단계별 시간 한 줄 로그
+   - 화면: 오래 걸리면 "시간이 걸리고 있어요" 안내·다시 시도, 요청 시간 제한
+   - 웹 재시작 직후 첫 추천 4~5초(시간표 읽기) → 재시작 때 미리 읽기
+   - 대안 표시: 3→신분당→2(녹번→역삼)처럼 느리지만 허용 범위 안인 경로가 대안으로 뜸 → 그대로 두기로 함(12/21). 필요하면 화면에 "N분 더 걸림" 표시
+   - 작은 버그: 출발역에 이미 고른 역과 같은 이름을 다시 입력하면 선택이 지워짐
 8. 발표 후 결정: DB 위치 기록 자동 삭제(S3 업로드가 끝난 N일 전 날짜만, 지우면 그날 재계산 불가)
 9. (급하지 않음) 디스크 남은 정리: 옛 백업 1.8GB, vscode-server 옛 버전 약 2GB. Mac `.venv-web`(461MB)은 Vue 빌드가 끝나면 지워도 됨
 
@@ -180,7 +210,8 @@
 - 12/18: Airflow + Spark 일일 배치 ✅
 - 12/19: Flink 교체 ① ✅, GTX-A 시간표 ✅, 저장소 정리 ✅, 공개 주소(nginx) ✅,
   노선도 ✅, DiskFull ✅, Parquet 보관 + S3 ✅, Django + Vue(팀원) ✅, 추천 7일·속도 ✅, 파일 18개 정리 ✅
-- 12/21 (월):
+- 12/21 (월): 추천 결과 안 나옴 원인 확인·해결(화면 busy 버그 + RAPTOR 교체) ✅
+  - 아래는 이날 하지 못했으면 다음으로 넘김
   - 06:30 이후 Flink 실데이터 확인(실시간 열차 화면, 도착·지연 일치, 메모리) → 교체 ②, Kafka 직접 전송
   - 수집 시간에 웹 확인: Django 메모리, 추천 시간, 실시간 열차 표시
   - 21:00 첫 자동 배치 확인: delay_stats → archive → upload_s3 모두 성공, S3에 12/21 파일 생김
