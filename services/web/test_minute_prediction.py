@@ -29,7 +29,7 @@ class MinutePredictionTests(unittest.TestCase):
     def test_compact_snapshot_and_old_hourly_data(self):
         feed={'available':False,'historical_delay_columns':[
             'line','station_name','direction','dow','hour','minute','delay_seconds','samples'],
-            'historical_delay_rows':[['2','역삼','1','MON','08','05',45,4]],
+            'historical_delay_rows':[['2호선','역삼','1','MON','08','05',45,4]],
             'historical_delays':[{'line':'2','station_name':'역삼','direction':'1','dow':'MON','hour':'08','delay_seconds':999,'samples':99}]}
         values,_=apply_live([train('a',5),train('b',40)],feed,datetime.fromtimestamp(stamp(0),KST))
         self.assertEqual([r['stops'][0]['delay_seconds'] for r in values],[45,0])

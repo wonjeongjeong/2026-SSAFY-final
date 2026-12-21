@@ -40,7 +40,8 @@ def apply_live(runs,feed,now):
             minute=int(item['minute'])
             if not 0<=minute<60: continue
         except (KeyError,TypeError,ValueError): continue
-        key=(item.get('line'),normalized(item.get('station_name')),
+        line=BY_LINE_NAME.get(item.get('line'),item.get('line'))
+        key=(line,normalized(item.get('station_name')),
              str(item.get('direction')),item.get('dow'),str(item.get('hour')).zfill(2),f'{minute:02d}')
         historical[key]=item
     copies=[]
