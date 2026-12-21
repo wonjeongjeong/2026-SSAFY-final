@@ -7,7 +7,7 @@ from timetable_data import KST,STATIONS,LINES,base_runs,day_kind
 from prediction import apply_live
 from transfers import TransferPolicy
 from raptor import selected_search
-from live_data import live_snapshot
+from live_data import live_snapshot, history_days_between
 
 Search = selected_search()  # RAPTOR; SEARCH_ENGINE=legacy for the previous search
 
@@ -87,7 +87,7 @@ def recommend(payload,now=None,runs=None,feed=None):
         while day<=(deadline or end).date():
             values,meta=base_runs(day.isoformat());runs.extend(values);quality.append({'date':day.isoformat(),**meta})
             day+=timedelta(days=1)
-    if feed is None: feed=live_snapshot()
+    if feed is None: feed=live_snapshot(history_days=history_days_between(start,end))
     # A query gets one immutable real-time snapshot, so its routes are comparable.
     relevant=[r for r in runs if r['stops'][-1]['arrival']>=start.timestamp() and r['stops'][0]['departure']<=end.timestamp()]
     predicted,stats=apply_live(relevant,feed,now)
@@ -126,6 +126,8 @@ def recommend(payload,now=None,runs=None,feed=None):
         'alternatives':safe[1:4],'safety_minutes':safety,'warnings':warnings,
         'coverage':{'line_ids':covered,'missing_lines':missing,'partial_lines':partial,'quality':quality},
         'live':{'available':bool(feed.get('available')),'collected_at':feed.get('collected_at'),**stats},
+        'historical':{'resolution':'scheduled_minute','stat_date':feed.get('historical_stat_date'),
+                      'profiles':len(feed.get('historical_delay_rows',feed.get('historical_delays',[])))},
         'calculation_ms':round((time.monotonic()-started)*1000),
         'assumptions':['실제 시간표의 운행 열차를 사용합니다.',
             '현재 도착예정 시각과 시간표 차이를 해당 열차 후속 구간에 유지하는 초기 추정입니다.',

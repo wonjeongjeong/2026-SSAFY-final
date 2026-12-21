@@ -31,27 +31,43 @@ def number_keys(number):
 def apply_live(runs,feed,now):
     now_ts=now.timestamp();index=defaultdict(list)
     historical={}
-    for item in feed.get('historical_delays',[]):
+    history=list(feed.get('historical_delays',[]))
+    columns=feed.get('historical_delay_columns',[])
+    if columns:
+        history.extend(dict(zip(columns,row)) for row in feed.get('historical_delay_rows',[]))
+    for item in history:
+        try:
+            minute=int(item['minute'])
+            if not 0<=minute<60: continue
+        except (KeyError,TypeError,ValueError): continue
         key=(item.get('line'),normalized(item.get('station_name')),
-             str(item.get('direction')),item.get('dow'),str(item.get('hour')).zfill(2))
+             str(item.get('direction')),item.get('dow'),str(item.get('hour')).zfill(2),f'{minute:02d}')
         historical[key]=item
     copies=[]
     for run in runs:
         stops=[]
-        delay=0
+        previous_departure=None
         for stop in run['stops']:
+            delay=0
             scheduled=datetime.fromtimestamp(stop['arrival'],KST)
             key=(run['line'],normalized(STATIONS[stop['station']]['name']),
                  str(run['direction']),
                  ('MON','TUE','WED','THU','FRI','SAT','SUN')[scheduled.weekday()],
-                 scheduled.strftime('%H'))
+                 scheduled.strftime('%H'),scheduled.strftime('%M'))
             sample=historical.get(key)
             if sample:
                 delay=float(sample['delay_seconds'])
+            arrival=stop['arrival']+delay
+            basis='historical_average' if sample else 'timetable'
+            if previous_departure is not None and arrival<previous_departure:
+                arrival=previous_departure+1
+                basis='historical_projection'
+            departure=max(stop['departure']+delay,arrival+(stop['departure']-stop['arrival']))
             stops.append({**stop,'scheduled_arrival':stop['arrival'],'scheduled_departure':stop['departure'],
-                'arrival':stop['arrival']+delay,'departure':stop['departure']+delay,
-                'basis':'historical_average' if sample else 'timetable','delay_seconds':round(delay),
+                'arrival':arrival,'departure':departure,
+                'basis':basis,'delay_seconds':round(arrival-stop['arrival']),
                 'historical_samples':sample['samples'] if sample else 0})
+            previous_departure=departure
         copy={**run,'stops':stops,'live_anchors':0}
         copies.append(copy)
         for key in number_keys(run['number']): index[(run['line'],key)].append(copy)

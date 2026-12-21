@@ -6,6 +6,7 @@ import logging
 from pathlib import Path
 import threading
 import time
+from urllib.parse import parse_qs, urlsplit
 
 from .config import Config, now, source_time
 from .derive import DelayMatcher, arrival_quality
@@ -112,17 +113,35 @@ def snapshot(cache, current=None, store=None):
 
 
 HISTORY_REFRESH_SECONDS = 300
+HISTORY_COLUMNS = ('line', 'station_name', 'direction', 'dow', 'hour', 'minute',
+                   'delay_seconds', 'samples', 'p50_seconds', 'p90_seconds')
+
+
+def minute_history(store):
+    """Read a completed minute batch without touching raw observations."""
+    cursor = store.db.execute(
+        "SELECT line,station_name,direction,dow,lpad(hour::text,2,'0') AS hour,"
+        "lpad(minute::text,2,'0') AS minute,mean_seconds AS delay_seconds,samples,p50_seconds,p90_seconds,stat_date "
+        "FROM delay_stats_minute WHERE window_days=30 AND dow<>'WEEKDAY' "
+        "AND stat_date=(SELECT max(stat_date) FROM delay_stats_minute WHERE window_days=30)")
+    by_day = {}
+    stat_date = None
+    for row in cursor:
+        by_day.setdefault(row[3], []).append(list(row[:10]))
+        stat_date = str(row[10])
+    return {'by_day': by_day, 'stat_date': stat_date, 'ready': stat_date is not None}
 
 
 def serve(cache, port, store):
     # 과거 지연(delay_stats)은 뒤에서 5분마다 다시 읽고, 요청에는 직전 결과를 바로 준다.
     # 배치가 새 날짜를 쓰면 다음 갱신 때 따라간다.
-    history_cache={'values':[]}
+    history_cache={'by_day':{}, 'stat_date':None, 'ready':False}
 
     def refresh_history():
+        nonlocal history_cache
         while True:
             try:
-                history_cache['values']=snapshot(cache,now(),store).get('historical_delays',[])
+                history_cache=minute_history(store)
             except Exception:
                 logging.exception('Historical delay refresh failed; keeping previous values')
             time.sleep(HISTORY_REFRESH_SECONDS)
@@ -130,13 +149,25 @@ def serve(cache, port, store):
 
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self):
-            if self.path != '/snapshot':
+            url=urlsplit(self.path)
+            if url.path != '/snapshot':
                 self.send_error(404)
                 return
             try:
                 current=now()
                 value=snapshot(cache,current)
-                value['historical_delays']=history_cache['values']
+                query=parse_qs(url.query)
+                days=query.get('history_days',[current.strftime('%a').upper()])[0].split(',')
+                if not days or any(day not in ('MON','TUE','WED','THU','FRI','SAT','SUN') for day in days):
+                    self.send_error(400)
+                    return
+                # Compact columns + rows avoid repeating field names for every minute.
+                cached=history_cache
+                value['historical_delay_columns']=list(HISTORY_COLUMNS)
+                value['historical_delay_rows']=[row for day in sorted(set(days)) for row in cached['by_day'].get(day,[])]
+                value['historical_resolution']='scheduled_minute'
+                value['historical_stat_date']=cached['stat_date']
+                value['historical_ready']=cached['ready']
                 status=200
             except Exception:
                 logging.exception('Stream snapshot request failed')

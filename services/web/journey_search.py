@@ -231,7 +231,7 @@ class Search:
             clean.update(train_no=run['number'],train_label=run['number']+' · '+('급행' if run['express'] else '일반'),
                 express=run['express'],direction_label=run['destination']+' 방면',destination_name=run['destination'],
                 board_at=iso(a['departure']),arrive_at=iso(b['arrival']),scheduled_board_at=iso(a['scheduled_departure']),scheduled_arrive_at=iso(b['scheduled_arrival']),
-                delay_seconds=b['delay_seconds'],
+                delay_seconds=b['delay_seconds'],historical_samples=b.get('historical_samples',0),
                 basis='live_projection' if run.get('live_anchors') else b['basis'],
                 board_basis=a['basis'],arrival_basis=b['basis'],source=run['source'],
                 observed_at=a.get('observed_at') or b.get('observed_at'),
@@ -254,6 +254,7 @@ class Search:
             'from_now_minutes':math.ceil((last['arrive_ts']-self.now)/60),
             'slack_minutes':math.floor((self.deadline-last['arrive_ts'])/60),
             'station_count':sum(len(l['stop_stations'])-1 for l in legs),
-            'live_legs':sum(l['basis']!='timetable' for l in legs),
+            'live_legs':sum(l['basis'] in {'live_position','live_eta','live_projection'} or l['board_basis'] in {'live_position','live_eta','live_projection'} for l in legs),
+            'historical_legs':sum(l['basis'] in {'historical_average','historical_projection'} or l['board_basis'] in {'historical_average','historical_projection'} for l in legs),
             'route_key':signature(legs),'skip_trains':self.skip,
             'crowding_basis':'user_scenario','access_minutes':0}

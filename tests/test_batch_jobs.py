@@ -27,9 +27,14 @@ class DelayStatsJobTests(unittest.TestCase):
     def test_stream_api_history_reads_this_job_output(self):
         # 스트림 API는 30일 지연을 직접 묶지 않고 이 작업의 결과(delay_stats, 30일)를 읽는다.
         # 방향 키는 이 작업의 DIRECTION 규칙 하나뿐이라 추천 코드가 같은 키로 찾는다.
-        source = (Path(__file__).resolve().parents[1] / 'src' / 'subway_collect' / 'stream_state.py').read_text()
+        source = (Path(__file__).resolve().parents[1] / 'src' / 'subway_collect' / 'stream_state.py').read_text(encoding='utf-8')
         self.assertIn('FROM delay_stats WHERE window_days=30', source)
         self.assertNotIn('FROM delays d', source)
+
+    def test_source_query_preserves_scheduled_minute(self):
+        query = delay_stats.source_query(date(2026, 12, 17))
+        self.assertIn("to_char(d.scheduled_at AT TIME ZONE 'Asia/Seoul', 'MI')", query)
+        self.assertIn('AS minute', query)
 
 
 if __name__ == '__main__':

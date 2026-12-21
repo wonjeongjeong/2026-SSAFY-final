@@ -1,5 +1,5 @@
 """Refresh the active train and find a feasible continuation."""
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from journey_search import leg
 from raptor import selected_search
@@ -7,7 +7,7 @@ from planner import KST, integer
 from prediction import apply_live
 from timetable_data import LINES, STATIONS, base_runs
 from transfers import TransferPolicy
-from live_data import live_snapshot
+from live_data import live_snapshot, history_days_between
 
 Search = selected_search()  # RAPTOR; SEARCH_ENGINE=legacy for the previous search
 
@@ -50,7 +50,7 @@ def update_trip(payload, now=None):
     if start_index >= len(run['stops']) or end_index >= len(run['stops']) or end_index <= start_index:
         raise ValueError('현재 열차 구간 정보가 올바르지 않습니다.')
 
-    feed = live_snapshot()
+    feed = live_snapshot(history_days=history_days_between(now,now+timedelta(hours=4)))
     relevant = [value for value in runs if value['stops'][-1]['arrival'] >= now.timestamp()]
     predicted, stats = apply_live(relevant, feed, now)
     active = next((value for value in predicted if value['id'] == trip_id), None)
@@ -79,7 +79,7 @@ def update_trip(payload, now=None):
                      current_leg['arrive_at'] if end['station'] == destination else None)
     if current_leg['basis'] in {'live_projection', 'live_eta', 'live_position'}:
         confidence = '현재 열차 실시간 지연 반영'
-    elif current_leg['basis'] == 'historical_average':
+    elif current_leg['basis'] in {'historical_average','historical_projection'}:
         confidence = '과거 지연 평균 + 시간표 기준'
     else:
         confidence = '시간표 기준'

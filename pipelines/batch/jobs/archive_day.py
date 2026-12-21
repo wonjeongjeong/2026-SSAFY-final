@@ -25,7 +25,7 @@ from pathlib import Path
 TABLES = {
     'positions': 'date_kst', 'arrival_samples': 'date_kst', 'arrivals': 'date_kst', 'delays': 'date_kst',
     'timetable': 'fetched_date', 'kric_timetable': 'fetched_date', 'delay_stats': 'stat_date',
-    'static_timetable': None,
+    'static_timetable': None, 'delay_stats_minute': 'stat_date',
 }
 BATCH_ROWS = 50_000          # 위치 기록은 payload_json이 커서 한 번에 다 읽지 않고 나눠 쓴다
 DEFAULT_ROOT = Path(__file__).resolve().parents[3] / 'data' / 'archive'

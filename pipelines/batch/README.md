@@ -2,6 +2,8 @@
 
 평일 21:00(저녁 수집이 20:30에 끝난 뒤) Airflow가 하루치 지연을 Spark로 집계해 PostgreSQL `delay_stats`에 넣는다.
 
+2026-12-21부터 같은 작업이 `delay_stats_minute`도 갱신한다. 경로 계산에는 예정 시각 HH:MM별 통계를 사용하고, 기존 시간 단위 표는 보존한다. 기본 실행은 두 통계를 모두 갱신하며 `--resolution minute`으로 분 단위만 재집계할 수 있다. [집계·스냅샷·배포 기준](../../docs/minute-delay-stats.md)을 참고한다.
+
 | 파일 | 역할 |
 |---|---|
 | [dags/yeoyu_daily.py](dags/yeoyu_daily.py) | DAG: `wait_for_delays` → `delay_stats` → `archive` → `upload_s3` |

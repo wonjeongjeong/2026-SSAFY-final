@@ -43,7 +43,8 @@ def source_query(stat_date, days=max(WINDOWS)):
     low, high = DELAY_RANGE
     return (
         f"SELECT d.date_kst, d.line, d.station_name, {DIRECTION} AS direction, d.dow, "
-        f"CAST(to_char(d.scheduled_at AT TIME ZONE 'Asia/Seoul', 'HH24') AS integer) AS hour, d.delay_seconds "
+        f"CAST(to_char(d.scheduled_at AT TIME ZONE 'Asia/Seoul', 'HH24') AS integer) AS hour, "
+        f"CAST(to_char(d.scheduled_at AT TIME ZONE 'Asia/Seoul', 'MI') AS integer) AS minute, d.delay_seconds "
         f"FROM delays d "
         f"LEFT JOIN timetable t ON t.event_id = d.timetable_event_id "
         f"LEFT JOIN static_timetable s ON s.event_id = d.timetable_event_id "
@@ -55,42 +56,46 @@ def source_query(stat_date, days=max(WINDOWS)):
     )
 
 
-def compute(frame, stat_date):
+def compute(frame, stat_date, minute=False):
     """입력 DataFrame → delay_stats 행 DataFrame."""
     from pyspark.sql import functions as F
 
     frame = frame.where(F.col('dow').isin(*WEEKDAYS))
+    keys = ['line', 'station_name', 'direction', 'dow', 'hour'] + (['minute'] if minute else [])
     result = None
     for days in WINDOWS:
         part = frame.where(F.col('date_kst') >= F.lit(stat_date - timedelta(days=days - 1)))
         part = part.unionByName(part.withColumn('dow', F.lit('WEEKDAY')))
-        stats = (part.groupBy('line', 'station_name', 'direction', 'dow', 'hour')
+        stats = (part.groupBy(*keys)
                  .agg(F.avg('delay_seconds').alias('mean_seconds'),
                       F.expr('percentile(delay_seconds, array(0.5, 0.9, 0.95))').alias('p'),
                       F.count(F.lit(1)).alias('samples'))
                  .where(F.col('samples') >= MIN_SAMPLES)
-                 .select(F.lit(days).alias('window_days'), 'line', 'station_name', 'direction', 'dow', 'hour',
+                 .select(F.lit(days).alias('window_days'), *keys,
                          'mean_seconds', F.col('p')[0].alias('p50_seconds'), F.col('p')[1].alias('p90_seconds'),
                          F.col('p')[2].alias('p95_seconds'), 'samples'))
         result = stats if result is None else result.unionByName(stats)
     return result
 
 
-def write(database_url, stat_date, rows):
+def write(database_url, stat_date, rows, minute=False):
     """같은 기준일 행을 지우고 넣는다. 한 트랜잭션이라 중간에 실패하면 이전 결과가 그대로 남는다."""
     import psycopg2
     from psycopg2.extras import execute_values
 
+    table = 'delay_stats_minute' if minute else 'delay_stats'
+    columns = ['hour', 'minute'] if minute else ['hour']
     values = [(stat_date, r['window_days'], r['line'], r['station_name'], str(r['direction']), r['dow'],
-               r['hour'], r['mean_seconds'], r['p50_seconds'], r['p90_seconds'], r['p95_seconds'], r['samples'])
+               *(r[column] for column in columns), r['mean_seconds'], r['p50_seconds'], r['p90_seconds'], r['p95_seconds'], r['samples'])
               for r in rows]
     conn = psycopg2.connect(database_url)
     try:
         with conn, conn.cursor() as cur:
-            cur.execute('DELETE FROM delay_stats WHERE stat_date = %s', (stat_date,))
-            execute_values(cur, 'INSERT INTO delay_stats (stat_date, window_days, line, station_name, direction, dow, '
-                                'hour, mean_seconds, p50_seconds, p90_seconds, p95_seconds, samples) VALUES %s',
-                           values, page_size=1000)
+            cur.execute(f'DELETE FROM {table} WHERE stat_date = %s', (stat_date,))
+            if values:
+                execute_values(cur, f'INSERT INTO {table} (stat_date, window_days, line, station_name, direction, dow, '
+                                    + ', '.join(columns) + ', mean_seconds, p50_seconds, p90_seconds, p95_seconds, samples) VALUES %s',
+                               values, page_size=1000)
     finally:
         conn.close()
     return len(values)
@@ -99,6 +104,7 @@ def write(database_url, stat_date, rows):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--date', required=True, help='집계 기준일 YYYY-MM-DD (이 날까지의 데이터)')
+    parser.add_argument('--resolution', choices=('hour', 'minute', 'both'), default='both')
     args = parser.parse_args()
     stat_date = date.fromisoformat(args.date)
     database_url = os.environ['DATABASE_URL']
@@ -111,9 +117,14 @@ def main():
     try:
         frame = spark.read.format('jdbc').options(**jdbc_options(database_url),
                                                   query=source_query(stat_date)).load()
-        rows = compute(frame, stat_date).collect()
-        written = write(database_url, stat_date, rows)
-        print(f'delay_stats stat_date={stat_date} rows={written}')
+        frame = frame.cache()
+        for minute in (False, True):
+            if args.resolution != 'both' and args.resolution != ('minute' if minute else 'hour'):
+                continue
+            rows = compute(frame, stat_date, minute=minute).collect()
+            written = write(database_url, stat_date, rows, minute=minute)
+            print(f'delay_stats resolution={"minute" if minute else "hour"} stat_date={stat_date} rows={written}', flush=True)
+        frame.unpersist()
     finally:
         spark.stop()
 
