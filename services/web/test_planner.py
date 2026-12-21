@@ -241,4 +241,48 @@ class TransferAndImportTests(unittest.TestCase):
         self.assertEqual([s['station'] for s in runs[0]['stops']].count(IDS['응암']),2)
 
 
+class EungamLoopTests(unittest.TestCase):
+    """6호선 응암 순환: 출발역 응암을 한 바퀴 돌아 다시 지나도 같은 운행이다 (12/22, 불광→새절이 막혔던 문제)."""
+    def rows(self,number,start,names):
+        out=[]
+        for i,name in enumerate(names):
+            arrival=None if i==0 else f'{start:02}:{i*2:02}:00'
+            departure=None if i==len(names)-1 else f'{start:02}:{i*2:02}:30'
+            out.append({'line':'6','number':number,'direction':'1','branch':None,'origin':'응암','destination':'신내','express':'N',
+                'valid_from':None,'valid_until':None,'temporary':'N','day_type':'평일','source':'test','station':name,'arrival':arrival,'departure':departure})
+        return out
+
+    def test_origin_revisit_with_arrival_keeps_one_run(self):
+        names=['응암','역촌','불광','독바위','연신내','구산','응암','새절','증산']
+        runs,_=build_runs(self.rows('6001',5,names),DAY.date())
+        self.assertEqual(len(runs),1)
+        stations=[s['station'] for s in runs[0]['stops']]
+        self.assertEqual(stations.count(IDS['응암']),2)
+        self.assertLess(stations.index(IDS['불광']),stations.index(IDS['새절']))
+
+    def test_reused_number_still_splits_at_new_departure(self):
+        rows=self.rows('6001',5,['응암','새절','증산'])+self.rows('6001',7,['응암','새절','증산'])
+        runs,_=build_runs(rows,DAY.date())
+        self.assertEqual(len(runs),2)
+
+
+class NoRideBackTests(unittest.TestCase):
+    """같은 열차를 더 일찍 탈(내릴) 수 있으면 지나쳤다 되돌아오지 않는다 (12/22, 명일→지평이 공덕까지 갔다 왕십리로 돌아옴)."""
+    def setUp(self):
+        from raptor import RaptorSearch
+        self.runs=[run('5','5001',[('명일','07:00'),('왕십리','07:20'),('공덕','07:35')]),
+            run('GJ','G001',[('공덕','07:50'),('왕십리','08:10'),('지평','09:30')])]
+        self.search=RaptorSearch(self.runs,TransferPolicy(0,{},0),at('06:55'),at('10:00'),max_transfers=4)
+
+    def route(self,backwards):
+        legs=self.search._journeys(IDS['명일'],IDS['지평'],backwards,0,None,None)[-1]
+        return [(l['line_id'],STATIONS[l['origin']]['name'],STATIONS[l['destination']]['name']) for l in legs]
+
+    def test_forward_boards_where_the_train_is_first_reachable(self):
+        self.assertEqual(self.route(False),[('5','명일','왕십리'),('GJ','왕십리','지평')])
+
+    def test_backward_alights_at_the_first_useful_stop(self):
+        self.assertEqual(self.route(True),[('5','명일','왕십리'),('GJ','왕십리','지평')])
+
+
 if __name__=='__main__': unittest.main()

@@ -82,7 +82,10 @@ class RaptorSearch(Search):
             by_station = defaultdict(list)
             for key, (time, _) in previous.items():
                 by_station[key[0]].append((key, time))
-            # earliest boardable stop of every run reached from a marked station
+            # every boardable stop of every run reached from a marked station. The run's times are the same
+            # whichever stop you get on at, so each later stop is ridden from the latest boarding point before it:
+            # otherwise e.g. 명일→지평 rode line 5 on to 공덕 and the 경의중앙선 train back through 왕십리,
+            # where the same train could have been boarded (12/22)
             boarding = {}
             for station, labels in by_station.items():
                 if station not in self.board_at:
@@ -94,9 +97,6 @@ class RaptorSearch(Search):
                     if run['line'] in excluded:
                         continue
                     stop = run['stops'][i]
-                    current = boarding.get(run['id'])
-                    if current is not None and current[1] <= i:
-                        continue
                     chosen = None
                     for key, time in labels:
                         if key[1] is not None and station in blocked:
@@ -105,11 +105,16 @@ class RaptorSearch(Search):
                         if (chosen is None or ready < chosen[0]) and self.can_board(run, stop, ready):
                             chosen = (ready, key)
                     if chosen:
-                        boarding[run['id']] = (run, i, chosen[1])
+                        boarding.setdefault(run['id'], (run, {}))[1][i] = chosen[1]
             improved = {}
-            for run, i, parent in boarding.values():
+            for run, points in boarding.values():
                 stops = run['stops']
-                for j in range(i + 1, len(stops)):
+                order = sorted(points)  # boarding stops, first to last
+                at = 0
+                for j in range(order[0] + 1, len(stops)):
+                    while at + 1 < len(order) and order[at + 1] < j:
+                        at += 1
+                    i = order[at]; parent = points[i]
                     stop = stops[j]
                     arrival = stop['arrival']
                     if arrival > self.deadline or arrival >= target:
@@ -140,7 +145,8 @@ class RaptorSearch(Search):
             by_station = defaultdict(list)
             for key, (time, _) in previous.items():
                 by_station[key[0]].append((key, time))
-            # latest feasible alighting stop of every run that reaches a marked station
+            # every feasible alighting stop of every run that reaches a marked station; each earlier stop
+            # rides only to the first of them after it (mirror of the forward scan: no riding past and back)
             alighting = {}
             for station, labels in by_station.items():
                 if station not in self.alight_at:
@@ -152,9 +158,6 @@ class RaptorSearch(Search):
                     if run['line'] in excluded:
                         continue
                     stop = run['stops'][j]
-                    current = alighting.get(run['id'])
-                    if current is not None and current[1] >= j:
-                        continue
                     chosen = None
                     for key, time in labels:
                         if key[1] is not None and station in blocked:
@@ -168,11 +171,16 @@ class RaptorSearch(Search):
                         if ok and (chosen is None or time > chosen[0]):
                             chosen = (time, key)
                     if chosen:
-                        alighting[run['id']] = (run, j, chosen[1])
+                        alighting.setdefault(run['id'], (run, {}))[1][j] = chosen[1]
             improved = {}
-            for run, j, parent in alighting.values():
+            for run, points in alighting.values():
                 stops = run['stops']
-                for i in range(j - 1, -1, -1):
+                order = sorted(points, reverse=True)  # alighting stops, last to first
+                at = 0
+                for i in range(order[0] - 1, -1, -1):
+                    while at + 1 < len(order) and order[at + 1] > i:
+                        at += 1
+                    j = order[at]; parent = points[j]
                     stop = stops[i]
                     departure = stop['departure']
                     if departure < earliest_board or departure <= target:
@@ -270,9 +278,15 @@ class RaptorSearch(Search):
                     option = (excluded, blocked | {change['origin']})
                     if option not in seen:
                         seen.add(option); queue.append(option)
-        alternatives = sorted((r for r in values.values() if r is not best and similar(r)),
-                              key=(lambda r: -r['board_ts']) if backwards else (lambda r: r['arrive_ts']))
-        return [best] + alternatives[:self.ALT_MAX]
+        order = (lambda r: -r['board_ts']) if backwards else (lambda r: r['arrive_ts'])
+        alternatives = sorted((r for r in values.values() if r is not best and similar(r)), key=order)
+        shown = alternatives[:self.ALT_MAX]
+        # '환승 적게' picks from this list: keep the fewest-transfer journey even if it is not among the
+        # quickest few (덕소→계양 lost its 1-transfer route to faster 2-transfer ones, 12/22)
+        fewest = min(alternatives, key=lambda r: (r['transfers'], order(r)), default=None)
+        if fewest and fewest not in shown and fewest['transfers'] < min(r['transfers'] for r in [best] + shown):
+            shown = sorted(shown[:self.ALT_MAX - 1] + [fewest], key=order)
+        return [best] + shown
 
 def selected_search():
     """SEARCH_ENGINE=legacy keeps the previous search as a quick fallback."""
