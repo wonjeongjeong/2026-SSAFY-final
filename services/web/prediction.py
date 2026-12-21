@@ -54,10 +54,22 @@ def close_passed_boardings(copies,index,feed,now_ts,anchors):
         sid=station_id(line,row.get('statnNm'))
         direction=str(row.get('updnLine'))
         if not sid or direction not in ('0','1'): continue
-        candidates={run['id']:run for key in number_keys(row.get('trainNo')) for run in index.get((line,key),[])}
+        verified=row.get('_verified_run')
+        numbers=number_keys(row.get('trainNo'))
+        if verified:
+            verified_observed=parse_time(verified.get('observed_at'))
+            if verified_observed is not None and 0<=observed-verified_observed<=1800:
+                numbers.update(number_keys(verified.get('number')))
+            else: verified=None
+        candidates={run['id']:run for key in numbers for run in index.get((line,key),[])}
         matches=[]
         for run in candidates.values():
             if run['direction']!=direction: continue
+            if verified:
+                verified_station=station_id(line,verified.get('station'))
+                verified_schedule=parse_time(verified.get('scheduled_at'))
+                if verified_schedule is None or not any(s['station']==verified_station and
+                    abs(s['scheduled_arrival']-verified_schedule)<=1 for s in run['stops']): continue
             destination=normalized(row.get('statnTnm'))
             if destination and destination!=normalized(run['destination']): continue
             for i,stop in enumerate(run['stops']):

@@ -19,6 +19,17 @@ class StationTimetableTests(unittest.TestCase):
         result=station_timetable(IDS['강남'],now=now,runs=[train],feed=feed)
         self.assertEqual(result['groups'],[])
         self.assertGreater(result['live']['passed_boardings'],0)
+        # API 3001 is allowed to identify timetable 2001 only with a verified
+        # same-run scheduled station/time from the collector's matcher.
+        position.update(trainNo='3001',_verified_run={'number':'2001','station':'강남',
+            'scheduled_at':DAY.replace(hour=7,minute=50).isoformat(),
+            'observed_at':now.replace(minute=51).isoformat()})
+        result=station_timetable(IDS['강남'],now=now,runs=[train],feed=feed)
+        self.assertEqual(result['groups'],[])
+        position['_verified_run']['scheduled_at']=DAY.replace(hour=7,minute=49).isoformat()
+        result=station_timetable(IDS['강남'],now=now,runs=[train],feed=feed)
+        self.assertEqual(sum(len(g['trains']) for g in result['groups']),1)
+        del position['_verified_run']
         # A different train or expired observation cannot close boarding.
         for changes in ({'trainNo':'3001'}, {'trainNo':'2001','recptnDt':now.replace(minute=20).isoformat()}):
             position.update(changes)

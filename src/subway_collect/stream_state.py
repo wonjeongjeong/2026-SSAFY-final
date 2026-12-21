@@ -144,10 +144,30 @@ def known_positions(store, current):
         "ORDER BY line,train_no,direction,observed_at DESC,id DESC",
         (current.date(), (current-timedelta(days=1)).date(),
          current-timedelta(seconds=PROGRESS_RETENTION_SECONDS), current+timedelta(seconds=5)))
-    return [{**(json.loads(payload) if isinstance(payload,str) else payload),
+    positions=[{**(json.loads(payload) if isinstance(payload,str) else payload),
              'line':line, 'trainNo':number, 'updnLine':direction,
              'recptnDt':observed.isoformat() if hasattr(observed,'isoformat') else observed}
             for line,number,direction,observed,payload in cursor]
+    # Reuse the collector's verified identity; never infer a number replacement
+    # from the raw position alone. The scheduled station/time identifies the run.
+    verified=store.db.execute(
+        "SELECT DISTINCT ON (d.line,d.train_no,a.direction) d.line,d.train_no,a.direction,"
+        "COALESCE(t.train_no,s.train_no),d.station_name,d.scheduled_at,d.observed_at "
+        "FROM delays d JOIN arrivals a ON a.event_id=d.arrival_id "
+        "LEFT JOIN timetable t ON t.event_id=d.timetable_event_id "
+        "LEFT JOIN static_timetable s ON s.event_id=d.timetable_event_id "
+        "WHERE d.date_kst IN (?,?) AND d.observed_at>=? AND d.observed_at<=? "
+        "AND d.match_status='matched_observation_interval' AND d.delay_seconds BETWEEN -120 AND 1200 "
+        "ORDER BY d.line,d.train_no,a.direction,d.observed_at DESC,d.arrival_id",
+        (current.date(),(current-timedelta(days=1)).date(),
+         current-timedelta(seconds=PROGRESS_RETENTION_SECONDS),current+timedelta(seconds=5)))
+    identities={(line,number,direction):dict(number=matched,station=station,
+                scheduled_at=str(scheduled),observed_at=str(observed))
+                for line,number,direction,matched,station,scheduled,observed in verified if matched}
+    for row in positions:
+        identity=identities.get((row['line'],row['trainNo'],row['updnLine']))
+        if identity: row['_verified_run']=identity
+    return positions
 
 
 def serve(cache, port, store):

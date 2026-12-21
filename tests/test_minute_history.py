@@ -13,13 +13,15 @@ class MinuteHistoryTests(unittest.TestCase):
     def test_progress_query_keeps_latest_train_identity_without_creating_eta(self):
         current=datetime(2026,12,21,18,0,tzinfo=timezone.utc)
         store=SimpleNamespace(db=Mock())
-        store.db.execute.return_value=iter([
-            ('2호선','2345','1',current.isoformat(),'{"trainNo":"wrong","recptnDt":"old","trainSttus":"2"}')])
+        store.db.execute.side_effect=[iter([
+            ('2호선','3345','1',current.isoformat(),'{"trainNo":"wrong","recptnDt":"old","trainSttus":"2"}')]),
+            iter([('2호선','3345','1','2345','역삼',current.isoformat(),current.isoformat())])]
         rows=known_positions(store,current)
-        self.assertEqual(rows[0]['trainNo'],'2345')
+        self.assertEqual(rows[0]['trainNo'],'3345')
+        self.assertEqual(rows[0]['_verified_run']['number'],'2345')
         self.assertEqual(rows[0]['recptnDt'],current.isoformat())
         self.assertEqual(rows[0]['trainSttus'],'2')
-        query,params=store.db.execute.call_args.args
+        query,params=store.db.execute.call_args_list[0].args
         self.assertIn('DISTINCT ON (line,train_no,direction)',query)
         self.assertEqual((params[3]-params[2]).total_seconds(),1805)
         self.assertNotIn('delay_seconds',rows[0])
