@@ -217,7 +217,7 @@ onMounted(async () => {
       }
     } catch { /* ignore invalid saved routes */ }
     await refreshCollector();
-    search();
+    // 처음 열 때는 역만 채우고 검색하지 않는다: 사용자가 '검색'을 누를 때 계산 (불필요한 서버 계산·검색 중 입력 변경 방지)
     refreshTimer = window.setInterval(() => {
       if (document.visibilityState !== 'visible') return;
       if (state.tripSession) { if (state.tripSession.latest?.status !== 'complete') updateTrip(); }
