@@ -1,4 +1,4 @@
-"""역 시간표: 한 역에서 앞으로 탈 수 있는 열차를 노선·방향별로 (추천과 같은 시간표 + 실시간 보정).
+"""역 시간표: 한 역에서 앞으로 탈 수 있는 열차를 노선·방향별로. 시각·순서는 원래 시간표, 실시간 지연은 옆에 따로 (예상 시각).
 
 방향 이름은 상행/하행 대신 '다음 역 방면'으로 쓴다 (노선마다 0/1의 뜻이 달라 틀릴 수 있어서). 행선지는 열차마다 표시.
 """
@@ -68,18 +68,20 @@ def station_timetable(station, now=None, runs=None, feed=None, minutes=WINDOW_MI
     groups = defaultdict(list)
     for run in predicted:
         for i, stop in enumerate(run['stops'][:-1]):
-            if stop['station'] != station or not stop['can_board'] or not start <= stop['departure'] <= end: continue
+            # 기준은 원래 시간표 시각: 1시간 안에 시간표상 떠나는 열차. 단, 늦어져 아직 안 떠난 열차는 시간표 시각이 지나도 남긴다
+            scheduled = stop.get('scheduled_departure', stop['departure'])
+            if stop['station'] != station or not stop['can_board'] or stop['departure'] < start or scheduled > end: continue
             # 노선 + 다음 역으로 묶는다: 같은 방향이라도 지선(신도림 → 까치산)은 따로
             key = (run['line'], str(run['direction']), STATIONS[run['stops'][i + 1]['station']]['name'])
             groups[key].append({
                 'departure_at': datetime.fromtimestamp(stop['departure'], KST).isoformat(),
-                'scheduled_at': datetime.fromtimestamp(stop['scheduled_departure'], KST).isoformat(),
-                'delay_minutes': round((stop['departure'] - stop['scheduled_departure']) / 60),
+                'scheduled_at': datetime.fromtimestamp(scheduled, KST).isoformat(),
+                'delay_minutes': round((stop['departure'] - scheduled) / 60),
                 'basis': BASIS_LABEL.get(stop.get('basis'), '시간표'), 'destination': run['destination'],
                 'express': run['express'], 'train_no': run['number']})
     result = []
     for (line, direction, toward), trains in sorted(groups.items(), key=lambda item: (LINE_ORDER.get(item[0][0], 99), item[0][1], item[0][2])):
-        trains.sort(key=lambda t: t['departure_at'])
+        trains.sort(key=lambda t: (t['scheduled_at'], t['departure_at']))   # 시간표 순서
         result.append({'line_id': line, 'line_name': LINES[line]['name'], 'direction': direction,
                        'toward': toward, 'trains': trains[:PER_GROUP]})
     return {'station': station, 'name': STATIONS[station]['name'], 'as_of': now.isoformat(), 'minutes': minutes,

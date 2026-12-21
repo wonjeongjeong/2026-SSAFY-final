@@ -2,6 +2,7 @@
 import { ref } from 'vue';
 
 // 역 시간표 창: 지금부터 1시간 안에 떠나는 열차를 노선·방면별로 (서버 /api/station-timetable)
+// 큰 시각은 원래 시간표, 늦는 열차는 옆에 'N분 늦음 · 예상 시각'. 'N분 뒤'는 실제로 기다릴 시간이라 예상 시각 기준
 const props = defineProps({ network: Object });
 const emit = defineEmits(['select-station']);
 const dialog = ref(null);
@@ -62,10 +63,10 @@ defineExpose({ open, close });
         <h3><b class="line-dot" :style="{ background: line(group.line_id).color, color: line(group.line_id).text_color || '#fff' }">{{ badge(group.line_id) }}</b>{{ group.toward }} 방면</h3>
         <ol>
           <li v-for="train in group.trains" :key="`${train.train_no}-${train.departure_at}`">
-            <strong>{{ time(train.departure_at) }}</strong>
+            <strong>{{ time(train.scheduled_at || train.departure_at) }}</strong>
             <span class="timetable-left">{{ minutesLeft(train.departure_at) ? `${minutesLeft(train.departure_at)}분 뒤` : '곧 출발' }}</span>
             <span class="timetable-destination">{{ train.destination }}행<em v-if="train.express">급행</em></span>
-            <small :class="{ 'is-live': train.basis === '실시간' }">{{ train.basis }}{{ train.delay_minutes > 0 ? ` · ${train.delay_minutes}분 늦음` : '' }}</small>
+            <small :class="{ 'is-live': train.basis === '실시간' }">{{ train.basis }}{{ train.delay_minutes > 0 ? ` · ${train.delay_minutes}분 늦음 · ${time(train.departure_at)} 예상` : '' }}</small>
           </li>
         </ol>
       </section>
