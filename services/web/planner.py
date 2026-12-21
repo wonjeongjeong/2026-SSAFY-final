@@ -3,7 +3,7 @@ from datetime import datetime,timedelta
 import math
 import time
 
-from timetable_data import KST,STATIONS,LINES,base_runs
+from timetable_data import KST,STATIONS,LINES,base_runs,day_kind
 from prediction import apply_live
 from transfers import TransferPolicy
 from raptor import selected_search
@@ -50,6 +50,11 @@ def recommend(payload,now=None,runs=None,feed=None):
         # 탐색 시작 = 현재와 '목표 WINDOW 전' 중 늦은 쪽. 먼 날짜도 그 시각 근처 열차만 본다 (가까우면 지금과 같다).
         start=max(now,deadline-WINDOW)
         end=max(deadline,start+WINDOW)
+    # 웹 시간표는 평일만 있다(scripts/sync_web_timetable.py): 주말·공휴일은 빈 결과 대신 이유를 알려준다.
+    # 운행일은 새벽 6시 전이면 전날 (자정 넘은 막차). 공휴일은 config/collector.json day_type_overrides
+    moment=deadline or start
+    if day_kind((moment-timedelta(days=1 if moment.hour<6 else 0)).date())!='평일':
+        raise ValueError('주말·공휴일은 아직 추천하지 않아요. 평일 날짜를 골라 주세요.')
     safety=integer(payload.get('safety_minutes',5),0,30,'도착 여유')
     extra=integer(payload.get('transfer_extra_minutes',2),0,20,'환승 추가 여유')
     boarding=integer(payload.get('boarding_seconds',30),0,120,'승차 여유(초)')

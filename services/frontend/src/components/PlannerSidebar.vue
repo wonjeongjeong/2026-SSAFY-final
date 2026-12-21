@@ -1,15 +1,16 @@
 <script setup>
 import { computed, ref, watch } from 'vue';
+import { isWeekendService, serviceTime, WEEKEND_MESSAGE } from '../serviceDay.js';
 
 const props = defineProps({
   network: { type: Object, default: null }, origin: String, destination: String,
-  deadline: String, timeMode: { type: String, default: 'arrive' }, safetyMinutes: Number, maxTransfers: Number,
+  deadline: String, timeMode: { type: String, default: 'arrive' }, maxTransfers: Number,
   transferExtraMinutes: Number, skipTrains: Number, transferOverrides: { type: Object, default: () => ({}) },
   formError: String, searching: Boolean,
 });
 const emit = defineEmits([
   'update:origin', 'update:destination', 'update:deadline',
-  'update:safetyMinutes', 'update:maxTransfers', 'update:transferExtraMinutes',
+  'update:maxTransfers', 'update:transferExtraMinutes',
   'update:skipTrains', 'update:transferOverrides', 'search',
   'set-deadline', 'toast', 'update:timeMode',
 ]);
@@ -60,6 +61,8 @@ const shortcuts = computed(() => (props.timeMode === 'depart' ? [0, 30, 60] : [6
 function shortcutLabel(minutes) {
   return { 0: '지금', 30: '30분 뒤', 60: '1시간 뒤', 90: '1시간 반 뒤', 120: '2시간 뒤' }[minutes];
 }
+// 주말을 고르면 입력칸 아래에 바로 안내하고 검색 버튼을 막는다 (브라우저 달력은 요일만 골라 막을 수 없다)
+const weekend = computed(() => Boolean(props.deadline) && isWeekendService(serviceTime(props.deadline, props.timeMode === 'depart')));
 function shortcutActive(minutes) {
   return Boolean(props.deadline) && Math.abs(Date.parse(props.deadline) - Date.now() - minutes * 60_000) < 90_000;
 }
@@ -132,12 +135,12 @@ function applyOverride() {
         <div class="time-shortcuts"><button v-for="minutes in shortcuts" :key="minutes" type="button"
           :class="{ active: shortcutActive(minutes) }" :data-offset="minutes"
           @click="emit('set-deadline', minutes)">{{ shortcutLabel(minutes) }}</button></div>
+        <p v-if="weekend" class="weekend-note" role="status">{{ WEEKEND_MESSAGE }}</p>
         <div class="option-fields">
-          <label v-if="timeMode !== 'depart'" for="safety">목표 도착 여유<select id="safety" :value="safetyMinutes" @change="emit('update:safetyMinutes', Number($event.target.value))"><option value="0">추가 여유 없음</option><option value="3">3분</option><option value="5">5분</option><option value="10">10분</option></select></label>
           <label for="max-transfers">최대 환승<select id="max-transfers" :value="maxTransfers" @change="emit('update:maxTransfers', Number($event.target.value))"><option value="1">1회</option><option value="2">2회</option><option value="3">3회</option><option value="4">4회</option></select></label>
         </div>
         <p v-if="formError" id="form-error" class="form-error" role="alert">{{ formError }}</p>
-        <button type="submit" class="search-button" id="search-button" :class="{ 'is-searching': searching }" :disabled="!network || searching" :aria-busy="searching">
+        <button type="submit" class="search-button" id="search-button" :class="{ 'is-searching': searching }" :disabled="!network || searching || weekend" :aria-busy="searching">
           <template v-if="searching">경로를 찾는 중…<span class="button-spinner" aria-hidden="true"></span></template>
           <template v-else>실제 열차로 경로 찾기 <span>↗</span></template></button>
       </form>

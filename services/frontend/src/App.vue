@@ -1,5 +1,6 @@
 <script setup>
 import { computed, onMounted, onUnmounted, reactive, ref } from 'vue';
+import { isWeekendService, serviceTime, WEEKEND_MESSAGE } from './serviceDay.js';
 import SiteHeader from './components/SiteHeader.vue';
 import IntroBanner from './components/IntroBanner.vue';
 import PlannerSidebar from './components/PlannerSidebar.vue';
@@ -18,6 +19,7 @@ const state = reactive({
   network: null, origin: null, destination: null,
   // timeMode: 'arrive' = deadline은 목표 도착 시각, 'depart' = deadline 칸이 출발 시각
   timeMode: 'arrive', deadline: localInput(new Date(Date.now() + 120 * 60_000)),
+  // safetyMinutes: '여유 있는 출발' 탭의 도착 여유. 화면에서 고르지 않고 5분 고정 (탭이 여유 여부를 고르는 역할)
   safetyMinutes: 5, transferExtraMinutes: 2, skipTrains: 0, maxTransfers: 3, transferOverrides: {},
   result: null, busy: false, searching: false, formError: '', updateNote: '', category: 'fastest', selectedKey: null,
   hasSearched: false, observations: [], collectorData: null, collectorStatus: '연결 중…', collectorError: '',
@@ -113,6 +115,7 @@ async function search({ scroll = false } = {}) {
   if (!Number.isFinite(deadlineMs)) { state.formError = `${word} 시각을 확인해 주세요.`; return; }
   if (!depart && !(deadlineMs > Date.now())) { state.formError = '도착 시각은 지금 이후로 선택해 주세요.'; return; }
   if (deadlineMs > Date.now() + 7 * 86_400_000) { state.formError = `${word} 시각은 7일 이내로 선택해 주세요.`; return; }
+  if (isWeekendService(serviceTime(state.deadline, depart))) { state.formError = WEEKEND_MESSAGE; return; }
   state.busy = true;
   state.searching = scroll;   // scroll=true는 버튼으로 누른 검색 (15초 자동 갱신 때는 버튼 모양을 바꾸지 않는다)
   if (scroll) scrollToResults();
@@ -254,10 +257,9 @@ onUnmounted(() => {
     <IntroBanner />
     <div class="workspace">
       <PlannerSidebar :network="state.network" :origin="state.origin" :destination="state.destination" :deadline="state.deadline" :time-mode="state.timeMode"
-        :safety-minutes="state.safetyMinutes" :max-transfers="state.maxTransfers"
+        :max-transfers="state.maxTransfers"
         :transfer-extra-minutes="state.transferExtraMinutes" :skip-trains="state.skipTrains" :transfer-overrides="state.transferOverrides"
         :form-error="state.formError" :searching="state.searching" @update:origin="setOrigin" @update:destination="setDestination" @update:deadline="setDeadline"
-        @update:safety-minutes="state.safetyMinutes = $event; invalidate()"
         @update:max-transfers="state.maxTransfers = $event; invalidate()" @update:transfer-extra-minutes="state.transferExtraMinutes = $event; invalidate()"
         @update:skip-trains="state.skipTrains = $event; invalidate()" @update:transfer-overrides="state.transferOverrides = $event; invalidate()"
         @set-deadline="setDeadlineAfter" @update:time-mode="setTimeMode" @search="search" @toast="notify" />

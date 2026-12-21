@@ -1,6 +1,7 @@
 """Small artificial timetable fixtures test the engine; never served by the app."""
 from datetime import datetime,timedelta
 import unittest
+from unittest import mock
 
 from timetable_data import KST,STATIONS,build_runs
 from planner import recommend
@@ -153,6 +154,18 @@ class PlannerTests(unittest.TestCase):
         for changes in ({'time_mode':'later'},{'time_mode':'depart','depart_at':'invalid'},
                         {'time_mode':'depart','depart_at':(DAY+timedelta(days=8)).isoformat()}):
             with self.subTest(changes=changes),self.assertRaises(ValueError): self.result(**changes)
+
+    def test_weekend_and_holiday_are_rejected_with_reason(self):
+        # 웹 시간표는 평일만 있다. 2026-11-17(화) 기준 11-21 토, 11-22 일, 11-23 월
+        sat=DAY+timedelta(days=4)
+        for changes in ({'deadline':sat.replace(hour=8,minute=40).isoformat()},
+                        {'deadline':(DAY+timedelta(days=6)).replace(hour=5,minute=30).isoformat()},   # 월 새벽 = 일요일 운행
+                        {'time_mode':'depart','depart_at':(sat+timedelta(days=1)).replace(hour=9).isoformat()}):
+            with self.subTest(changes=changes),self.assertRaisesRegex(ValueError,'주말·공휴일'): self.result(**changes)
+        # 토 새벽 1시 = 금요일 막차 운행 → 평일로 계산한다
+        self.assertIn(self.result(deadline=sat.replace(hour=1).isoformat())['status'],('ok','unreachable','no_data'))
+        # 공휴일 지정(config day_type_overrides)도 막는다
+        with mock.patch('planner.day_kind',return_value='공휴일'),self.assertRaisesRegex(ValueError,'주말·공휴일'): self.result()
 
 
 class PredictionTests(unittest.TestCase):
