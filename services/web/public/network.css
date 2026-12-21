@@ -2,7 +2,7 @@
 #line-filters {
   display: flex;
   flex-wrap: wrap;
-  gap: 5px;
+  gap: 10px 7px; /* 선택 테두리(4px)·떠오름(2px)이 옆 줄 버튼과 닿지 않게 */
   justify-content: flex-end;
 }
 #line-filters button {
@@ -96,7 +96,7 @@
 }
 @media(max-width:780px) {
   .map-header { flex-direction: column; gap: 17px; }
-  #line-filters { max-width: none; width: 100%; justify-content: flex-start; gap: 7px; }
+  #line-filters { max-width: none; width: 100%; justify-content: flex-start; gap: 10px 7px; }
   #line-filters button { width: auto; height: 25px; }
   .map-header-right { flex-basis: auto; }
   .collector-card { padding: 16px; }
