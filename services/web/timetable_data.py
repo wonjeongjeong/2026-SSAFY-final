@@ -103,7 +103,9 @@ def build_runs(rows,date,kind=None):
             # Split reused numbers at a new origin, not at every repeated stop.
             origin_sid=station_id(key[0],key[4])
             destination_sid=station_id(key[0],key[5])
-            repeat=stop['station']==origin_sid and origin_sid!=destination_sid and stop['station'] in seen and chunk and stop['can_board']
+            # 새 운행의 첫 역은 출발 시각만 있다. 도착·출발이 다 있는 출발역 재방문(6호선 응암 순환 뒤 응암)은
+            # 같은 열차가 이어 달리는 것이라 자르지 않는다 (잘랐더니 구산→응암 구간이 빠져 불광→새절이 막혔다, 12/22).
+            repeat=stop['station']==origin_sid and origin_sid!=destination_sid and stop['station'] in seen and chunk and stop['can_board'] and not stop['can_alight']
             gap=chunk and stop['arrival']-chunk[-1]['departure']>3600
             if repeat or gap:
                 if len(chunk)>1: chunks.append(chunk)
