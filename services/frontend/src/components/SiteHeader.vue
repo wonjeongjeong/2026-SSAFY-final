@@ -24,7 +24,6 @@ onUnmounted(() => window.clearInterval(timer));
     <img class="brand-symbol" src="/brand/icon.png" alt="" width="52" height="52">
     <img class="brand-wordmark" src="/brand/wordmark.png" alt="여유" width="108" height="54">
   </a>
-  <nav aria-label="주 메뉴"><a class="nav-active" href="#planner">경로 검색</a><a href="#map-section">노선도</a></nav>
   <div class="header-right"><span class="service-label">수도권 지하철</span><time aria-label="현재 한국 시각">{{ clock }}</time></div>
 </header>
 </template>
