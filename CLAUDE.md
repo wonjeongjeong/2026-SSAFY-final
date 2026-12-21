@@ -17,7 +17,9 @@
 - DB: PostgreSQL 16 도커 `subway-postgres` (127.0.0.1:5432), 접속 정보는 서버 `.env`의 DATABASE_URL
   - 조회: `sudo docker exec -i subway-postgres psql -U subway -d subway -c "..."`
 - 서버 python: 수집기 `/usr/bin/python3`, Kafka·스크립트 `.venv-kafka/bin/python`
-- 수집 시간: 평일 06:30–09:30, 17:30–20:30 (이 시간엔 서버 재시작·재계산 금지)
+- 수집 시간: 평일 06:30–09:30, 17:30–20:30
+  - 이 시간엔 금지: `subway-collector`·Flink·Kafka·릴레이 재시작, 지연 재계산, 보관·배치 수동 실행 (데이터가 빠지거나 밀림)
+  - 허용 (12/22 변경): `subway-web`·`subway-stream-api` 재시작 (데이터 손실 없음, 화면·추천만 몇 초 끊김. 사용자가 몰리는 08시대는 되도록 피함)
 - 공개 주소: `https://3-37-51-10.sslip.io` (nginx → Django(gunicorn) + Vue 127.0.0.1:5173). Netlify·임시 터널은 쓰지 않는다
 - 보관: 서버 `data/archive/`(Parquet) + S3 `yeoyu-archive-2026`(서울, 비공개, EC2 IAM 역할 `subway-collector-ssm`의 인라인 정책 `yeoyu-s3`, 접근 키 없음)
 - Mac 도구: Vue 빌드용 node·npm은 `.venv-web/bin` (git 제외), 테스트 python은 pyarrow·psycopg2가 있는 환경
@@ -39,7 +41,7 @@
   `sudo systemctl restart subway-web` (재시작 때 collectstatic·웹 시간표 갱신이 자동으로 돈다)
   - `infra/subway-web.service`가 바뀌면 먼저 `sudo install -m 0644 infra/subway-web.service /etc/systemd/system/subway-web.service && sudo systemctl daemon-reload`
     (이걸 빠뜨리면 옛 설정으로 뜬다. 12/19에 한 번 겪음). Django 비밀 설정은 서버 `config/django.env`(git 제외)
-  - 웹 테스트: `cd services/web && python -m unittest discover -p "test_*.py"` (12/19 기준 원래 실패 5개, 아래 '지금 풀 문제')
+  - 웹 테스트: `cd services/web && python -m unittest discover -p "test_*.py"` (12/22 기준 원래 실패 1개 `test_remote_snapshot`, 아래 '지금 풀 문제')
 - Flink 되돌리기: `sudo docker compose -f infra/flink.compose.yml down && sudo systemctl enable --now subway-stream-consumer`
 - 지연 재계산: `/usr/bin/python3 collector.py --rematch-delays all` (몇 분). 날짜를 여러 개 줄 수도 있다
 - GTX-A 시간표 적재: Mac에서 `scp data/GTX-A_시간표.xlsx subway-collector:~/2026-SSAFY-final/data/` → 서버 `/usr/bin/python3 collector.py --load-gtx-timetable data/GTX-A_시간표.xlsx` (같은 파일은 다시 넣어도 그대로, 새 시간표는 `--valid-from 새날짜`)
@@ -101,6 +103,8 @@
   - `services/web/`: 추천 계산 모듈(planner·raptor·journey_search·prediction·transfers·timetable_data), 노선도 `metro_map.json`(서울시 공식 노선도 배치)
     - 경로 탐색 (12/21): `raptor.py`의 RAPTOR (논문 Delling 외 2012을 보고 직접 구현, 외부 라이브러리 없음). 옛 방식 `journey_search.py`는 되돌리기용으로 남김
       - 빠른 도착 = 앞으로 RAPTOR, 늦은 출발 = 거꾸로 RAPTOR. 대안 = 최선 경로의 환승역을 하나씩 막고 다시 계산(최대 8번, 3개)·노선 제외, 최선보다 허용 범위 넘게 느리거나 되돌아가는 경로는 버림
+      - 같은 열차를 탈 수 있는 역이 여러 개면 가장 늦게 탈 수 있는 역에서 탄다(거꾸로는 가장 먼저 내릴 수 있는 역). 대안 3개에 '환승 적게'용 최소 환승 경로를 항상 남김 (12/22)
+      - 같은 호선 갈아타기(완행→급행 등)는 공식 환승 시간표에 없어 3분으로 가정, 최대 환승 4번
       - 되돌리기: 서버 `config/django.env`에 `SEARCH_ENGINE=legacy` → `sudo systemctl restart subway-web`
       - 응답의 `fewer_transfers`는 목록이 아니라 경로 하나(객체)
     - gunicorn: sync 일꾼 2개, timeout 60초. 느린 요청 2개가 일꾼을 다 잡으면 뒤 요청(health 포함)이 줄 서서 기다린다
@@ -184,12 +188,32 @@
 - 교체 ②는 **발표 후로 미룸** (12/21 결정): 수집기 도착 판정은 끌 설정이 없고 위치 저장 함수 안에 있음(`derive.py` save_positions),
   지연 계산은 `maintenance.py` 프로세스 → 끄려면 수집기 코드 수정. 발표에서는 "Flink가 실시간 처리, 전환 기간이라 옛 처리가 백업으로 병행"
 
+## 해결함 (12/22)
+- 12/21 커밋 31개(팀원 포함, HEAD a89b428) 확인: 팀원이 `delay_stats_minute` 표(분 단위 지연 통계, 보관 대상 추가)와
+  stream-api `known_positions`(15초마다 최근 30분 위치·지연 조인, `PROGRESS_RETENTION_SECONDS = 1800`)를 넣음
+  - 서버: 서비스 모두 정상, 24시간 실제 오류 0. 12/21 21:00 첫 자동 배치 성공(delay_stats → archive → upload_s3, S3 185파일 3.41GB)
+  - 테스트 `test_batch_jobs`의 "30일 직접 집계 금지" 검사가 known_positions의 `FROM delays d`에 걸려 실패 → 30일 범위 문구로 검사 (2a247af)
+  - prediction 테스트 4개는 팀원이 고침 → 웹 테스트 실패는 `test_remote_snapshot` 1개만
+- 화면 (e5682a6): 탭 이름·순서 = 가장 늦게 출발(도착 기준 기본) · 가장 빨리 도착 · 추천 (N분 여유) · 환승 적게
+  - 출발·도착 말풍선 글씨가 짙은 초록 규칙에 덮여 안 보임 → 흰색. 노선도 '전체'·⛶ 버튼이 첫 화면(2호선 맞춤 확대)과 같게
+- 녹번↔새절에서 새절→불광(6)→녹번(3)이 안 나옴 (88d597c): 6호선 응암 순환 열차가 두 번째 응암에서 잘려 구산→응암 구간이 사라짐
+  → 출발역 재방문이라도 도착 시각이 있으면 같은 운행. 6호선 운행 503→340, 다른 노선 변화 0. 불광→새절 50분+ → 10분
+- 경로 최종 점검 (Mac, 12/22 시간표, 835쌍, 07:00·16:30 기준):
+  - 실제 시간표로 정확한 최단 도착(연결 스캔)을 따로 계산해 비교 → 784쌍 같음, 나머지 51쌍은 같은 호선 갈아타기 3분 가정(42)·최대 환승 4번(9) 때문. **놓친 빠른 길 0**
+  - 끊긴 구간: 6호선 순환 반대 방향(정상)과 경의중앙선 문산–운천–임진강(원본 시간표에 열차 없음)만 남음
+  - 같은 역을 두 번 지나는 경로 63→17 (93fafc8): 명일→지평이 5호선으로 공덕까지 갔다가 경의중앙선으로 왕십리를 되돌아옴 등.
+    남은 17은 급행이 목적지를 지나쳐 완행으로 돌아오기·한 역 뒤로 가서 급행 타기처럼 실제로 더 빠른 경우
+  - 같은 수정에서 '환승 적게' 탭이 대안 3개 잘림 때문에 환승 많은 경로를 보이던 것(덕소→계양) 수정
+  - 6,370건(4탭×2시간대) 전후 비교: 빠른 도착의 도착·늦은 출발의 출발 시각 변화 0, 환승 적게 환승 줄어듦 4·늘어남 0
+
 ## 지금 풀 문제
 1. 공항철도: 검암 출발 운행 제외 중, 나머지 약 5% 어긋남
 2. 표준데이터 적재 때 번호가 겹치는 운행을 건너뜀 (skipped_number_clash) → 건수 확인 후 재적재 여부 결정
-3. 12/22 06:30~09:30 출근 시간 실사용 확인 (RAPTOR + 실시간 지연, 추천 시간, 오류 로그). 문제가 있으면 20:30 뒤 `SEARCH_ENGINE=legacy`로 되돌리기
+3. 12/22 커밋 4개(2a247af~93fafc8) 서버 반영: 서버에서 빈 파일 정리 `rm -f vite yeoyu-frontend@1.0.0`(12/21 실수로 생김) →
+   `git pull` → Vue 빌드 → `sudo systemctl restart subway-web`. 반영 뒤 녹번→새절, 명일→지평, 탭 이름·노선도 '전체' 확인
+   - 수집 시간 실사용 확인 (RAPTOR + 실시간 지연, 추천 시간, 오류 로그). 문제가 있으면 `SEARCH_ENGINE=legacy`로 되돌리기
 4. `reclassify_arrivals`가 '나중에 수집된' 위치까지 봐서 first_seen을 event_observation으로 바꿈 (12/17 4건, 지연 영향 없음). Flink는 고침
-5. web 테스트 5개 실패 (팀원에게 전달함): prediction 4개(`services/web/prediction.py` 180초 조건과 테스트 기대값 다름), `test_remote_snapshot` 1개(7c8eb72부터)
+5. web 테스트 `test_remote_snapshot` 1개 실패 (7c8eb72부터, 팀원에게 전달함)
 6. `services/web/live_gateway_remote.py`(Mac 개발용 SSH 조회)에 30일 지연 직접 집계 쿼리가 남음 → `delay_stats` 읽기로 (팀원에게 전달함)
 7. (제안만, 승인 전) 추천 관련 남은 개선
    - nginx 로그에 `$request_time`·`$upstream_response_time` 추가, 추천 1회마다 단계별 시간 한 줄 로그
@@ -197,8 +221,13 @@
    - 웹 재시작 직후 첫 추천 4~5초(시간표 읽기) → 재시작 때 미리 읽기
    - 대안 표시: 3→신분당→2(녹번→역삼)처럼 느리지만 허용 범위 안인 경로가 대안으로 뜸 → 그대로 두기로 함(12/21). 필요하면 화면에 "N분 더 걸림" 표시
    - 작은 버그: 출발역에 이미 고른 역과 같은 이름을 다시 입력하면 선택이 지워짐
-8. 발표 후 결정: DB 위치 기록 자동 삭제(S3 업로드가 끝난 N일 전 날짜만, 지우면 그날 재계산 불가)
-9. (급하지 않음) 디스크 남은 정리: 옛 백업 1.8GB, vscode-server 옛 버전 약 2GB. Mac `.venv-web`(461MB)은 Vue 빌드가 끝나면 지워도 됨
+   - (12/22) '가장 늦게 출발'·'추천': 되돌아가기 수정 뒤 44건(6,370건 중)은 출발 같고 도착이 늦어짐(보통 2분, 최대 8.5분, 모두 목표 안).
+     거꾸로 탐색은 도착 시각을 따로 기록하지 않아서. 필요하면 같은 출발 중 도착 빠른 쪽을 고르게
+   - 같은 호선 갈아타기 3분 가정이 9호선 급행↔일반(같은 승강장 맞은편)엔 길 수 있음 → 역별 실제 값 확인 후 조정
+8. 데이터 확인: 1호선 K1265(용산→부평 23:09) 시간표에 경원선 역 36행이 섞임(원본 data.go.kr 12/18). 경의중앙선 문산–운천–임진강 열차 없음
+9. stream-api `known_positions`(팀원 12/21) 15초마다 30분 조인 → 수집 시간 DB 부하·응답 시간 확인 (읽기 조회)
+10. 발표 후 결정: DB 위치 기록 자동 삭제(S3 업로드가 끝난 N일 전 날짜만, 지우면 그날 재계산 불가)
+11. (급하지 않음) 디스크 남은 정리: 옛 백업 1.8GB, vscode-server 옛 버전 약 2GB. Mac `.venv-web`(461MB)은 Vue 빌드가 끝나면 지워도 됨
 
 ## 명세 대비 현황 (12/19 코드 대조)
 - 57개 중 완료 13 / 부분 25 / 미착수 19, Must 40개 중 13개 완료 (Flink 반영 전 기준, Django·Vue·보관 반영 후 다시 셀 것)
@@ -214,8 +243,9 @@
   - 아래는 이날 하지 못했으면 다음으로 넘김
   - 06:30 이후 Flink 실데이터 확인(실시간 열차 화면, 도착·지연 일치, 메모리) → 교체 ②, Kafka 직접 전송
   - 수집 시간에 웹 확인: Django 메모리, 추천 시간, 실시간 열차 표시
-  - 21:00 첫 자동 배치 확인: delay_stats → archive → upload_s3 모두 성공, S3에 12/21 파일 생김
+  - 21:00 첫 자동 배치 확인: delay_stats → archive → upload_s3 모두 성공, S3에 12/21 파일 생김 ✅ (12/22 확인)
   - 추천에 P90 "안정 출발" + 과거 날짜로 정시 도착률 재현 (추천 코드는 팀원과 조율)
+- 12/22 (화): 팀원 커밋 확인, 탭 이름·말풍선·노선도 버튼, 6호선 응암 순환, 경로 최종 점검·되돌아가기 수정 ✅ → 서버 반영 남음
 - 12/20–22: pgvector, (선택) Elasticsearch 역 검색·AI 에이전트
 - 12/23: 문서, 발표 자료, 리허설
 - 12/24: 발표, 이후 서버 다운그레이드 또는 삭제
