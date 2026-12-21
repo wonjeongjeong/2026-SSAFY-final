@@ -51,15 +51,22 @@
 .map-viewport { aspect-ratio: 31 / 21; max-height: 660px; min-height: 420px; }
 .map-viewport .base-line { stroke-width: 7; }
 .map-viewport .base-line.express-center { stroke-width: 2.4; stroke-dasharray: 8 6; pointer-events: none; }
+/* 경로가 있으면 호선 선택과 같은 정도로 나머지를 흐리게 (경로 선·경로 위 역만 또렷하게) */
 .map-viewport.has-route .base-line,
-.map-viewport .has-route .base-line { opacity: .58; }
-#subway-map.has-route .base-line { opacity: .58; }
+.map-viewport .has-route .base-line { opacity: .1; }
+#subway-map.has-route .base-line { opacity: .1; }
 #subway-map .base-line.is-muted { opacity: .1; }
+#subway-map.has-route .station:not(.on-route):not(.is-selected) { opacity: .18; }
 #subway-map .station.line-muted:not(.is-selected):not(.on-route) { opacity: .18; }
+/* 경로가 있을 때 호선을 고르면 그 호선은 다시 또렷하게 */
+#subway-map.has-route.line-focus .base-line:not(.is-muted) { opacity: 1; }
+#subway-map.has-route.line-focus .station:not(.line-muted) { opacity: 1; }
+#subway-map .route-casing { fill: none; stroke: #fff; stroke-width: 19px; stroke-linecap: round; stroke-linejoin: round; }
+#subway-map .station.on-route text { font-weight: 700; fill: #18392b; }
 #subway-map .station text { font-size: 17px; stroke-width: 5px; }
 #subway-map .station.is-selected .station-circle { r: 10; }
 #subway-map .station .station-badge text { font-size: 16px; stroke: none; }
-#subway-map .route-line { stroke-width: 11px; }
+#subway-map .route-line { stroke-width: 13px; }
 #subway-map .train-marker { transform-box: fill-box; }
 .simulation-body #delay-controls > label {
   display: flex;
