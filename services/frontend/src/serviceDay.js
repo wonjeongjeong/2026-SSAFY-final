@@ -1,6 +1,6 @@
 // 웹 시간표는 평일만 있다 (scripts/sync_web_timetable.py). 주말 날짜는 검색하지 않고 안내한다.
 // 운행일 기준: 새벽 6시 전은 전날 운행 (서버 planner·station_timetable과 같게). 공휴일은 서버가 막는다.
-export const WEEKEND_MESSAGE = '주말·공휴일은 아직 추천하지 않아요. 평일 날짜를 골라 주세요.';
+export const WEEKEND_MESSAGE = '평일 출퇴근 서비스라 주말·공휴일은 지원하지 않아요.';
 
 export function isWeekendService(ms) {
   const shifted = new Date(ms + 9 * 3_600_000);   // 한국 시간

@@ -52,6 +52,8 @@ defineExpose({ open, close });
       <span v-if="data"> · {{ data.live.available ? (data.live.used_anchors ? '실시간 반영' : '실시간 정보 확인됨') : '시간표 기준' }} · {{ time(data.as_of) }} 기준</span>
       <button type="button" class="text-button" :disabled="loading" @click="load">새로고침 ↻</button>
     </p>
+    <!-- 실시간 정보는 수집 시간에만 들어온다: 그 밖에는 왜 시간표 기준인지 작게 알려준다 -->
+    <p v-if="data && !data.live.available" class="timetable-live-note">실시간 지연은 평일 06:30–09:30, 17:30–20:30에 반영돼요. 지금은 시간표 기준이에요.</p>
     <div v-if="loading && !data" class="timetable-empty"><span class="spinner"></span>시간표를 불러오고 있습니다.</div>
     <p v-else-if="error" class="form-error">{{ error }}</p>
     <div v-else-if="data && !data.groups.length" class="timetable-empty">1시간 안에 이 역에서 떠나는 열차가 없습니다.</div>

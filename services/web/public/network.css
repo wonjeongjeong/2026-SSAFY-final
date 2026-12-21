@@ -147,3 +147,4 @@
 .timetable-actions { display: flex; gap: 8px; margin-top: 18px; }
 .timetable-actions .search-button { justify-content: center; }
 .timetable-actions .search-button.is-light { background: #eef6e8; color: #19313b; }
+.timetable-live-note { margin: -6px 0 14px; color: #8a978e; font-size: 11px; line-height: 1.5; }

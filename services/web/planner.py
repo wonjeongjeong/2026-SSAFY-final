@@ -11,6 +11,16 @@ from live_data import live_snapshot
 
 Search = selected_search()  # RAPTOR; SEARCH_ENGINE=legacy for the previous search
 
+# 실시간 지연은 수집 시간에만 들어온다 (평일, config/collector.json 수집 시간대와 같게)
+COLLECTION_HOURS=(('06:30','09:30'),('17:30','20:30'))
+COLLECTION_NOTE='실시간 지연은 평일 06:30–09:30, 17:30–20:30에 반영돼요. 지금은 시간표 기준이에요.'
+
+
+def collecting(now):
+    clock=now.strftime('%H:%M')
+    return day_kind(now.date())=='평일' and any(a<=clock<b for a,b in COLLECTION_HOURS)
+
+
 LIMIT_DAYS=7                  # 목표 도착 시각은 지금부터 7일 이내
 WINDOW=timedelta(hours=4)     # 목표 시각에서 거슬러 볼 열차 범위. 가장 긴 경로(소요산→신창 약 3시간 반)보다 길게
 
@@ -54,7 +64,7 @@ def recommend(payload,now=None,runs=None,feed=None):
     # 운행일은 새벽 6시 전이면 전날 (자정 넘은 막차). 공휴일은 config/collector.json day_type_overrides
     moment=deadline or start
     if day_kind((moment-timedelta(days=1 if moment.hour<6 else 0)).date())!='평일':
-        raise ValueError('주말·공휴일은 아직 추천하지 않아요. 평일 날짜를 골라 주세요.')
+        raise ValueError('평일 출퇴근 서비스라 주말·공휴일은 지원하지 않아요.')
     safety=integer(payload.get('safety_minutes',5),0,30,'도착 여유')
     extra=integer(payload.get('transfer_extra_minutes',2),0,20,'환승 추가 여유')
     boarding=integer(payload.get('boarding_seconds',30),0,120,'승차 여유(초)')
@@ -98,7 +108,8 @@ def recommend(payload,now=None,runs=None,feed=None):
     partial=[{'id':line,'name':LINES[line]['name'],'stations':len(ids),'map_stations':len(LINES[line]['stations'])} for line,ids in station_sets.items() if len(ids)<len(LINES[line]['stations'])]
     missing=[line['name'] for line in LINES.values() if line['id'] not in covered]
     warnings=[]
-    if not feed.get('available'): warnings.append('실시간 조회 실패: 현재 결과는 실제 시간표 기준입니다.')
+    # 수집 시간 밖에는 실시간이 없는 게 정상이라 '실패' 대신 언제 반영되는지 안내한다
+    if not feed.get('available'): warnings.append('실시간 조회 실패: 현재 결과는 실제 시간표 기준입니다.' if collecting(now) else COLLECTION_NOTE)
     elif not stats['used_anchors']: warnings.append('현재 시간표 열차에 안전하게 연결된 최신 도착예정 정보가 없어 시간표 기준으로 계산했습니다.')
     if missing: warnings.append('시간표 미확보 또는 해당 운행일 데이터 없음: '+', '.join(missing))
     for part in partial:

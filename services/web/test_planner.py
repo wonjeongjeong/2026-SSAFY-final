@@ -167,6 +167,13 @@ class PlannerTests(unittest.TestCase):
         # 공휴일 지정(config day_type_overrides)도 막는다
         with mock.patch('planner.day_kind',return_value='공휴일'),self.assertRaisesRegex(ValueError,'주말·공휴일'): self.result()
 
+    def test_live_unavailable_note_depends_on_collection_hours(self):
+        # 수집 시간 밖(평일 10:00)은 실패가 아니라 언제 반영되는지 안내, 수집 시간(07:15) 안에서만 '조회 실패'
+        from planner import COLLECTION_NOTE
+        self.now=DAY.replace(hour=10);self.assertIn(COLLECTION_NOTE,self.result(deadline=DAY.replace(hour=12).isoformat())['warnings'])
+        self.now=DAY.replace(hour=7,minute=15);w=self.result()['warnings']
+        self.assertTrue(any(x.startswith('실시간 조회 실패') for x in w));self.assertNotIn(COLLECTION_NOTE,w)
+
 
 class PredictionTests(unittest.TestCase):
     def setUp(self):
