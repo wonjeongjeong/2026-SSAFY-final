@@ -228,7 +228,8 @@ class Search:
             clean={k:v for k,v in segment.items() if not k.startswith('_')}
             run=segment['_run'];stops=run['stops'][segment['_start']:segment['_end']+1]
             a,b=stops[0],stops[-1]
-            clean.update(train_no=run['number'],train_label=run['number']+' · '+('급행' if run['express'] else '일반'),
+            # live_train_no: 실시간으로 같은 열차임을 확인한 경우만 실시간 번호, 아니면 None (화면은 번호를 숨긴다)
+            clean.update(train_no=run['number'],live_train_no=run.get('live_number'),train_label=run['number']+' · '+('급행' if run['express'] else '일반'),
                 express=run['express'],direction_label=run['destination']+' 방면',destination_name=run['destination'],
                 board_at=iso(a['departure']),arrive_at=iso(b['arrival']),scheduled_board_at=iso(a['scheduled_departure']),scheduled_arrive_at=iso(b['scheduled_arrival']),
                 delay_seconds=b['delay_seconds'],historical_samples=b.get('historical_samples',0),

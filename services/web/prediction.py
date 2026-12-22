@@ -35,15 +35,16 @@ def close_passed_boardings(copies,index,feed,now_ts,anchors):
     do not guess 2-line prefix substitutions for an unverified position number.
     """
     progress={}
-    def keep(run,i,observed,departed,station):
+    def keep(run,i,observed,departed,station,number=None):
         old=progress.get(run['id'])
         if old and (observed<old['observed'] or i<old['index']): return
         if old and i==old['index']: departed=departed or old['departed']
-        progress[run['id']]={'index':i,'observed':observed,'departed':departed,'station':station}
+        progress[run['id']]={'index':i,'observed':observed,'departed':departed,'station':station,
+            'number':number or (old or {}).get('number')}
     for run in copies:
         for i,anchor in anchors.get(run['id'],{}).items():
             if anchor['position']:
-                keep(run,i,anchor['observed'],anchor.get('departed',False),run['stops'][i]['station'])
+                keep(run,i,anchor['observed'],anchor.get('departed',False),run['stops'][i]['station'],anchor.get('number'))
     positions=[(row,90) for row in feed.get('positions',[]) if feed.get('available')]
     positions.extend((row,1800) for row in feed.get('known_positions',[]))
     for row,max_age in positions:
@@ -77,12 +78,14 @@ def close_passed_boardings(copies,index,feed,now_ts,anchors):
                 if stop['station']==sid and abs(observed-scheduled)<=1200:
                     matches.append((run,i))
         if len(matches)==1:
-            run,i=matches[0];keep(run,i,observed,status=='2',sid)
+            run,i=matches[0];keep(run,i,observed,status=='2',sid,str(row.get('trainNo') or '') or None)
     closed=0
     for run in copies:
         latest=progress.get(run['id'])
         if not latest: continue
         run['live_progress']=latest
+        # 실시간 위치로 같은 열차임을 확인했으면 실시간 열차 번호 (시간표 번호와 다를 수 있다: 9호선·신분당선 등)
+        if latest.get('number') and not run.get('live_number'): run['live_number']=latest['number']
         end=latest['index']+(1 if latest['departed'] else 0)
         for stop in run['stops'][:end]:
             if stop['can_board']: closed+=1
@@ -201,11 +204,14 @@ def apply_live(runs,feed,now):
             schedule=stop['scheduled_departure'] if row.get('_departure') else stop['scheduled_arrival']
             delta=predicted-schedule
             anchors[run['id']][i]={'delta':delta,'observed':observed,'predicted':stop['scheduled_arrival']+delta,
-                'position':bool(row.get('_position')),'departed':bool(row.get('_departure'))}
+                'position':bool(row.get('_position')),'departed':bool(row.get('_departure')),
+                'number':str(row.get('btrainNo') or '') or None}
     for run in copies:
         values=anchors.get(run['id'])
         if not values: continue
         positions=sorted(values);run['live_anchors']=len(values)
+        # 화면에 보일 열차 번호: 가장 최근 실시간 정보의 번호
+        run['live_number']=max(values.values(),key=lambda a:a['observed']).get('number')
         stats['matched_trains']+=1;stats['used_anchors']+=len(values)
         previous_departure=None
         for i,stop in enumerate(run['stops']):

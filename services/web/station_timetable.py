@@ -78,7 +78,7 @@ def station_timetable(station, now=None, runs=None, feed=None, minutes=WINDOW_MI
                 'scheduled_at': datetime.fromtimestamp(scheduled, KST).isoformat(),
                 'delay_minutes': round((stop['departure'] - scheduled) / 60),
                 'basis': BASIS_LABEL.get(stop.get('basis'), '시간표'), 'destination': run['destination'],
-                'express': run['express'], 'train_no': run['number'],'trip_id':run['id'],
+                'express': run['express'], 'train_no': run['number'],'live_train_no':run.get('live_number'),'trip_id':run['id'],
                 'basis_code':stop.get('basis'),'observed_at':stop.get('observed_at'),
                 'live_progress':run.get('live_progress')})
     result = []

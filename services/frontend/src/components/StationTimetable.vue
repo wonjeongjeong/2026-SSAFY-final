@@ -65,7 +65,7 @@ defineExpose({ open, close });
           <li v-for="train in group.trains" :key="`${train.trip_id || train.train_no}-${train.scheduled_at}`">
             <strong>{{ time(train.scheduled_at || train.departure_at) }}</strong>
             <span class="timetable-left">{{ minutesLeft(train.departure_at) ? `${minutesLeft(train.departure_at)}분 뒤` : '곧 출발' }}</span>
-            <span class="timetable-destination">{{ train.destination }}행 <span class="timetable-train-no">{{ train.train_no }}열차</span><em v-if="train.express">급행</em></span>
+            <span class="timetable-destination">{{ train.destination }}행 <span v-if="train.live_train_no" class="timetable-train-no">{{ train.live_train_no }}열차</span><em v-if="train.express">급행</em></span>
             <small :class="{ 'is-live': train.basis === '실시간' }">{{ train.basis }}{{ train.delay_minutes > 0 ? ` · ${train.delay_minutes}분 늦음 · ${time(train.departure_at)} 예상` : '' }}</small>
           </li>
         </ol>

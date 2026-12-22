@@ -41,6 +41,18 @@ class PlannerTests(unittest.TestCase):
         _,stats=apply_live(runs,feed,current)
         self.assertEqual(stats['used_anchors'],0)
 
+    def test_live_train_number_only_for_verified_trains(self):
+        # 시간표 X1079 ↔ 실시간 1079: 같은 열차로 확인되면 실시간 번호, 확인 안 된 열차는 번호 없음
+        current=DAY.replace(hour=7,minute=25)
+        runs=[run('GTX-A','X1079',[('대곡','07:24'),('서울역','07:36')]),
+              run('GTX-A','X1081',[('대곡','07:34'),('서울역','07:46')])]
+        delay={'line':'GTX-A','train_no':'1079','station_name':'대곡','direction':'1',
+            'destination':'서울역','observed_at':current.isoformat(),
+            'scheduled_at':DAY.replace(hour=7,minute=24).isoformat(),
+            'match_status':'matched_observation_interval','delay_seconds':60}
+        predicted,_=apply_live(runs,{'available':True,'source':'kafka_redis','delays':[delay]},current)
+        self.assertEqual([r.get('live_number') for r in predicted],['1079',None])
+
     def setUp(self):
         self.now=DAY.replace(hour=7,minute=15)
         self.payload={'origin':IDS['대곡'],'destination':IDS['역삼'],'deadline':DAY.replace(hour=8,minute=40).isoformat(),
