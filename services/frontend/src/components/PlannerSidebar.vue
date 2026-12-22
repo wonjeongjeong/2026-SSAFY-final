@@ -22,6 +22,14 @@ const overrideStation = ref('');
 const overrideFrom = ref('');
 const overrideTo = ref('');
 const overrideMinutes = ref(8);
+// 자주 가는 경로는 접어 두는 것이 기본. 펼침 상태는 이 브라우저에 기억한다 (저장이 막힌 브라우저면 매번 접힌 채로)
+const FAVORITES_OPEN_KEY = 'yeoyu-favorites-open';
+const favoritesOpen = ref(readFavoritesOpen());
+function readFavoritesOpen() { try { return window.localStorage.getItem(FAVORITES_OPEN_KEY) === '1'; } catch { return false; } }
+function onFavoritesToggle(event) {
+  favoritesOpen.value = event.target.open;
+  try { window.localStorage.setItem(FAVORITES_OPEN_KEY, favoritesOpen.value ? '1' : '0'); } catch { /* storage may be disabled */ }
+}
 
 function station(id) { return props.network?.stations.find((item) => item.id === id); }
 function lineName(id) { return props.network?.lines.find((item) => item.id === id)?.name || id; }
@@ -98,11 +106,10 @@ function applyOverride() {
   <aside class="sidebar" id="planner">
     <section class="planner-card">
       <div class="card-heading"><h2>검색 조건</h2></div>
-      <!-- 자주 가는 경로: 검색 조건 맨 위 칩. 누르면 조건을 채우고 바로 검색 (이 기기·브라우저에만 저장, App.vue · favorites.js) -->
-      <div class="favorites" role="group" aria-labelledby="favorites-title">
-        <div class="favorites-head"><h3 id="favorites-title">자주 가는 경로</h3>
-          <button type="button" class="favorite-save" :disabled="!origin || !destination" title="이 기기·브라우저에만 저장돼요" @click="emit('save-favorite')"><span aria-hidden="true">☆</span> 지금 경로 저장</button></div>
-        <ul v-if="favorites.length" class="favorite-chips">
+      <!-- 자주 가는 경로: 검색 조건 맨 위, 기본은 접힘. 펼치면 한 줄에 하나씩, 누르면 조건을 채우고 바로 검색 (이 기기·브라우저에만 저장, App.vue · favorites.js) -->
+      <details class="favorites" :open="favoritesOpen" @toggle="onFavoritesToggle">
+        <summary class="favorites-head"><span class="favorites-title">자주 가는 경로<span class="favorites-count">{{ favorites.length }}</span></span><span class="favorites-caret" aria-hidden="true"></span></summary>
+        <ul v-if="favorites.length" class="favorite-list">
           <li v-for="item in favorites" :key="item.key" :class="{ 'is-broken': !item.valid }">
             <button type="button" class="favorite-apply" :disabled="!item.valid || searching"
               :aria-label="item.valid ? `${item.originName}에서 ${item.destinationName}, ${item.mode === 'depart' ? '출발' : '도착'} ${item.time} 검색` : `${item.originName}에서 ${item.destinationName}, 역 정보가 바뀌어 쓸 수 없음`"
@@ -112,8 +119,9 @@ function applyOverride() {
             <button type="button" class="favorite-remove" :aria-label="`${item.originName}에서 ${item.destinationName} 경로 지우기`" @click="emit('remove-favorite', item.key)">✕</button>
           </li>
         </ul>
-        <p v-else class="favorite-empty">자주 가는 구간을 저장하면 다음부터 한 번에 검색해요. 이 기기·브라우저에만 저장돼요.</p>
-      </div>
+        <p v-else class="favorite-empty">자주 가는 구간을 저장하면 다음부터 한 번에 검색해요.</p>
+        <button type="button" class="favorite-save" :disabled="!origin || !destination" @click="emit('save-favorite')"><span aria-hidden="true">☆</span> 지금 경로 저장 <small>이 기기·브라우저에만 저장돼요</small></button>
+      </details>
       <form id="planner-form" @submit.prevent="emit('search', { scroll: true })">
         <div class="station-fields">
           <div class="station-rail"><i></i><span></span><i></i></div>
