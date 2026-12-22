@@ -1,7 +1,5 @@
 @media (max-width: 780px) {
-  .workspace { grid-template-columns: minmax(0, 1fr); }
-  .sidebar,
-  .content-column { min-width: 0; }
+  .sidebar { min-width: 0; }
 
   .site-header { gap: 18px; }
   .site-header nav { gap: 16px; font-size: 13px; }
@@ -23,14 +21,10 @@
   .suggestion { min-height: 44px; }
   .suggestion small { flex-wrap: wrap; justify-content: flex-end; }
   .time-shortcuts button,
-  .toggle-row,
-  .quick-routes button,
   .simulation-settings summary,
   .override-fields button,
   .journey-tabs button { min-height: 44px; font-size: 13px; }
-  .form-footnote,
-  .toggle-row small,
-  .quick-routes small { font-size: 11px; }
+  .form-footnote { font-size: 11px; }
 
   .live-status { flex-wrap: wrap; font-size: 12px; }
   .live-status button { min-height: 44px; }
@@ -42,7 +36,6 @@
   #line-filters button,
   #line-filters .all-lines { min-width: 44px; min-height: 44px; font-size: 11px; }
   .map-toolbar { flex-wrap: wrap; gap: 4px 8px; margin: 0 12px 6px; }
-  .selection-mode button,
   .map-toolbar .text-button { min-height: 44px; font-size: 12px; }
   .map-viewport { min-height: 300px; }
   .zoom-controls { transform: none; }

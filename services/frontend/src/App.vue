@@ -153,12 +153,6 @@ function selectStation({ id, role }) {
 function resetSelection() {
   setOrigin(null); setDestination(null);
 }
-function swapStations() {
-  const previous = state.origin;
-  state.origin = state.destination;
-  state.destination = previous;
-  invalidate();
-}
 // 결과가 검색 조건 아래에 붙는 화면(1100px 이하: 휴대폰·태블릿·좁은 창)에서는 버튼을 누르자마자 결과 영역으로 내려간다
 // 결과 영역은 v-show라 숨겨져 있으면 스크롤할 수 없다: 먼저 열고 화면이 바뀐 뒤에 내려간다
 // 검색 버튼은 계산 중 잠기면서 초점을 잃는다: 초점을 '검색 결과' 제목으로 옮겨 키보드·화면 읽기 사용자도 결과로 이어진다

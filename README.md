@@ -232,7 +232,7 @@
 |---|---|---|
 | **최신성** | 실시간 위치: 원천 관측 후 90초 이내만 "실시간"으로 표시 / 추천 재계산 30초 / 과거 통계: 다음 날 반영 | ✅ 90초·30초 구현. 일 배치 🔶 |
 | **신뢰성** | 같은 관측은 `event_id`(날짜·노선·원문 SHA-256)로 한 번만 저장(PostgreSQL `ON CONFLICT`). Flink는 체크포인트로 상태·오프셋을 함께 복구. 수집기는 systemd로 실패 시 10초 후 재시작. 수집 공백은 `gaps`에 기록 | ✅ (Flink 체크포인트 🔶) |
-| **보안** | 인증키·DB 비밀번호는 서버 `.env`(권한 600)에만 둔다. Git·브라우저·로그에 키 없음(응답 원문도 키를 가림). PostgreSQL·Redis·Kafka·ES·HDFS는 내부망에만 바인딩, 외부에는 Django(Nginx 뒤)만 공개. SSH는 지정 IP만 허용 | ✅ 지금 구성요소(PostgreSQL·Redis·Kafka)는 127.0.0.1 바인딩. 외부 공개 경로(Cloudflare 임시 터널 → Netlify 프록시)는 주소가 바뀌는 임시 방식 ❓ 발표 전 고정 방식 결정 |
+| **보안** | 인증키·DB 비밀번호는 서버 `.env`(권한 600)에만 둔다. Git·브라우저·로그에 키 없음(응답 원문도 키를 가림). PostgreSQL·Redis·Kafka·ES·HDFS는 내부망에만 바인딩, 외부에는 Django(Nginx 뒤)만 공개. SSH는 지정 IP만 허용 | ✅ 지금 구성요소(PostgreSQL·Redis·Kafka)는 127.0.0.1 바인딩. 외부 공개는 nginx(HTTPS, Let's Encrypt) → Django 하나, 고정 주소 `https://yeoyu-subway.duckdns.org` (12/22) |
 | **확장성** | 노선 추가 = 설정 한 줄. 시간표는 출처별 테이블(`timetable`, `static_timetable`, `kric_timetable`)로 분리하고 시행일·요일 유형으로 선택. Kafka 파티션 = 열차 키, Flink 병렬도로 확장. 장기 보관은 날짜 파티션 | ✅ |
 | **성능** | 추천 API p95 2초 이내(동시 10명, 캐시 준비 상태). 일 배치 30분 이내 | ❓ 미측정 → 6장 검증 항목 |
 | **호출 예산** | 서울시 API 하루 상한 35,000건(수집 약 27,540 + 웹 조회 + 재시도) | ✅ 상한 구현. 실제 사용량 ❓ 확인 필요 |
@@ -1009,7 +1009,7 @@ PyFlink로 작성해 Python 규칙(`derive.py`)을 그대로 import한다. 전�
 | AI API 제공처·모델·임베딩 모델 | 교육 과정 제공 API 여부 확인 후 결정 (임베딩 차원이 `knowledge_chunks` 스키마를 정함) | B |
 | `day_profiles` 벡터 정의 | 15분 구간 × 노선 수 (예: 12구간 × 18노선 = 216차원) / 역 단위로 세분 | B, 배치 구현 전 |
 | ES 증분 색인 방식 | Logstash JDBC 입력 / Airflow 마지막 작업에서 bulk upsert | A |
-| 공개 접속 주소 | 현재 Cloudflare 임시 터널 → 고정 터널 또는 EC2 직접 공개(HTTPS·보안 그룹) | A, D-3 |
+| 공개 접속 주소 | ✅ 결정: EC2 nginx 직접 공개 + DuckDNS 고정 주소 `yeoyu-subway.duckdns.org` + Let's Encrypt HTTPS (12/22) | A, D-3 |
 
 ---
 

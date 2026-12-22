@@ -20,7 +20,7 @@ Official index: https://www.korail.com/com/userBoard.do?mode=list&schBcid=ticket
 | 23708 | Gyeongchun | 2026-02-28; newer 25745/25746 should take precedence |
 | 26603 | Temporary Gyeonggi bus strike services | 2026-10-30 until strike ends; do NOT merge blindly |
 
-`xlsx_cells.py` reads the workbooks without external packages. It does not calculate formulas or execute macros. Values are raw official cell values; numeric times are Excel day fractions. Train numbers are column headers; most workbooks have station arrival/departure row pairs. Empty/whitespace/pass cells are not stops. Preserve train IDs, endpoint distinctions, branch paths and service-day rollover. Some sheet templates contain irrelevant named station rows with no numeric times; do not create stops from those rows.
+No code reads these workbooks directly (timetables come from the API and `src/subway_collect/standard_timetable.py`). Values are raw official cell values; numeric times are Excel day fractions. Train numbers are column headers; most workbooks have station arrival/departure row pairs. Empty/whitespace/pass cells are not stops. Preserve train IDs, endpoint distinctions, branch paths and service-day rollover. Some sheet templates contain irrelevant named station rows with no numeric times; do not create stops from those rows.
 
 ## Official transfer CSV
 
@@ -42,7 +42,7 @@ Weekday timetable changed on **2026-11-16**. Older 2025 CSVs are not automatical
 
 Official station timetable: https://www.metro9.co.kr/prog/subwayTm/kor/sub01_02/list.do
 
-Its normal HTML AJAX uses POST `https://www.metro9.co.kr/prog/subwayTm/kor/sub01_02/subwayTmAjax.do`, form parameters `outsdStnCd=4102&tmTabSe=DT&adptnStrtDt=20261116`. Station codes are 4101–4138. `metro9-DT.html` is the authentic Kimpo Airport response and includes weekday and holiday tables; `span.rapid` is express. It gives minute-resolution station departures and direction, **not reliable train IDs or complete short-turn trip identities**. Do not join the nth departures across stations and claim they are one train.
+Its normal HTML AJAX uses POST `https://www.metro9.co.kr/prog/subwayTm/kor/sub01_02/subwayTmAjax.do`, form parameters `outsdStnCd=4102&tmTabSe=DT&adptnStrtDt=20261116`. Station codes are 4101–4138. The Kimpo Airport response includes weekday and holiday tables; `span.rapid` is express. It gives minute-resolution station departures and direction, **not reliable train IDs or complete short-turn trip identities**. Do not join the nth departures across stations and claim they are one train.
 
 ## GTX-A
 

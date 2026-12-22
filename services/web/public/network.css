@@ -23,8 +23,6 @@
 .map-header { flex-wrap: wrap; gap: 18px; }
 .map-header-right { flex: 1 1 440px; }
 .line-dot { width: auto !important; min-width: 22px; padding: 0 5px; white-space: nowrap; border-radius: 8px !important; }
-.observed-train { pointer-events: auto; }
-.observed-train.stale { opacity: .4; }
 .collector-card { margin-top: 20px; padding: 24px; border: 1px solid var(--line); border-radius: 17px; background: white; }
 .collector-heading { display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
 .collector-heading h2 { margin: 0; font-size: 18px; }
@@ -68,7 +66,6 @@
 /* 출발·도착 말풍선 글씨: 바로 위 .on-route text(짙은 초록)보다 뒤·같은 우선순위로 흰색 고정 (짙은 말풍선 위에서 보이게) */
 #subway-map .station .station-badge text { font-size: 16px; stroke: none; fill: #ffffff; }
 #subway-map .route-line { stroke-width: 13px; }
-#subway-map .train-marker { transform-box: fill-box; }
 /* 버튼으로 검색한 동안: 평소(짙은 남색)와 확실히 다른 초록 + 도는 표시, 다시 누를 수 없음 */
 .search-button.is-searching, .search-button.is-searching:hover { background: #188b64; color: #fff; opacity: 1; cursor: progress; transform: none; }
 .search-button .button-spinner { width: 16px; height: 16px; border: 2.5px solid #ffffff59; border-top-color: #fff; border-radius: 50%; animation: button-spin .8s linear infinite; }
@@ -88,8 +85,6 @@
   align-items: center;
   gap: 7px;
 }
-.journey-legs { flex-wrap: wrap; }
-.journey-leg { flex: 1 1 165px; }
 @media(max-width:1100px) {
   .map-header { align-items: flex-start; }
   #line-filters { max-width: none; }

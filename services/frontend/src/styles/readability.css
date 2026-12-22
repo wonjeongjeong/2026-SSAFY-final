@@ -11,23 +11,22 @@
 
 /* ── 대비: 연회색 글자를 보조 글자색으로 ── */
 .intro-copy, .form-footnote, #result-meta, .update-note, .empty-state p, .search-progress p,
-.option-times small, .evidence, .itinerary-heading > span, .ride-time > span, .train-type,
+.option-times small, .itinerary-heading > span, .ride-time > span, .train-type,
 .ride-content p, .ride-content details, .ride-content details a, .transfer-event, .transfer-event b, .transfer-event small, .transfer-event a,
-.itinerary-foot, .trip-caption, .data-coverage, .map-kicker, .map-hint, .map-toolbar, .map-footer, #reset-selection, #zoom-label,
+.itinerary-foot, .data-coverage, .map-hint, .map-toolbar, .map-footer, #reset-selection, #zoom-label,
 .site-footer, .site-footer p, .time-shortcuts button, .station-field label, .header-right time, .service-label,
 .timetable-meta, .timetable-live-note { color: var(--text-2); }
 .option-arrow, .itinerary-heading h3 span, .transfer-event > span { color: var(--text-3); }
 .calculation-notice { color: var(--notice-text); }
-.ride-source { color: #23694f; }
 
 /* ── 글자 크기 ── */
-.time-shortcuts button, .journey-tabs button, .evidence, .option-times small, .train-type,
-.ride-content details, .ride-source, .transfer-event small, .deadline-status, #reset-selection, #zoom-label,
-#line-filters button, #line-filters .all-lines, .map-kicker, .map-footer, #network-summary, #observed-summary,
-.form-footnote, #result-meta, .live-status button, .collector-card .eyebrow,
+.time-shortcuts button, .journey-tabs button, .option-times small, .train-type,
+.ride-content details, .transfer-event small, .deadline-status, #reset-selection, #zoom-label,
+#line-filters button, #line-filters .all-lines, .map-footer, #network-summary, #observed-summary,
+.form-footnote, #result-meta, .live-status button,
 .option-lines > span, .override-fields label, #override-summary, .collection-table small { font-size: 11px; }
 .simulation-body > p { font-size: 12px !important; color: var(--text-2) !important; } /* journeys.css가 !important로 10px을 걸어 둠 */
-.itinerary-foot, .trip-caption, .data-coverage, .transfer-event, .itinerary-heading > span, .map-hint,
+.itinerary-foot, .data-coverage, .transfer-event, .itinerary-heading > span, .map-hint,
 .calculation-notice, .site-footer p { font-size: 12px; }
 .deadline-status { font-weight: 650; }
 .line-dot { font-size: 11px; font-weight: 700; }
@@ -157,7 +156,6 @@ button:disabled { cursor: not-allowed; }
 
 /* 대비 4.5:1 이상: 출발/도착 기준 버튼 비활성 글자(5.3:1), 머리말(5.1:1) */
 .time-mode button:not(.active) { color: #4f6968; }
-.eyebrow { color: #4c6f70; }
 
 /* PC: 수집 내역·푸터를 왼쪽 패널 맨 아래에 (App.vue isDesktop) — 페이지 스크롤 없이 패널 안에서만 스크롤 */
 @media (min-width: 1101px) {

@@ -55,11 +55,6 @@ def frontend(request):
 
 
 @require_GET
-def favicon(request):
-    return FileResponse((WEB_ROOT / 'public' / 'favicon.svg').open('rb'), content_type='image/svg+xml')
-
-
-@require_GET
 def health(request):
     return json_response({'status': 'ok', 'mode': 'realtime_timetable',
                           'time_kst': datetime.now(KST).isoformat()})

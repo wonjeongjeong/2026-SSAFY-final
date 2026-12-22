@@ -1,8 +1,10 @@
 # Kafka → 지연 계산 → Redis → 출발 시간 계산
 
+> 2026-12-19부터 운영 서버의 실시간 처리는 Flink(`pipelines/streaming/flink/yeoyu_stream.py`, `infra/flink.compose.yml`)가 같은 규칙(`derive.py`·`stream_state.py`)으로 맡습니다. 아래 `stream_pipeline.py consume`(서비스 `subway-stream-consumer`)은 옛 Python 소비자로, 지금은 꺼 두고 Flink를 되돌릴 때만 씁니다.
+
 `stream_pipeline.py consume`이 `subway.positions.raw.v1`의 관측을 처리합니다.
 API를 다시 호출하지 않으며 기존 DB에는 쓰지 않습니다. Redis에서 이전 관측을 읽고
-새 역 도착을 찾은 뒤 기존 `DelayMatcher` 규칙으로 SQLite의 공식 시간표와 짝짓습니다.
+새 역 도착을 찾은 뒤 기존 `DelayMatcher` 규칙으로 PostgreSQL의 공식 시간표와 짝짓습니다.
 이때 방향·열차번호·역·운행일을 확인합니다. KRIC 시간표는 방향 검증이 끝나지 않아
 여전히 지연 계산에서 제외됩니다.
 
@@ -38,10 +40,11 @@ curl http://127.0.0.1:8787/snapshot
 서버 내부 주소에만 바인딩하며 Redis·Kafka·스냅샷·웹 포트를 외부에 공개하지 않습니다.
 
 ```bash
-sudo cp infra/subway-stream-consumer.service infra/subway-stream-api.service infra/subway-web.service /etc/systemd/system/
+sudo docker compose -f infra/flink.compose.yml up -d   # 실시간 처리 (옛 소비자 대신)
+sudo cp infra/subway-stream-api.service infra/subway-web.service /etc/systemd/system/
 sudo systemctl daemon-reload
-sudo systemctl enable --now subway-stream-consumer subway-stream-api subway-web
-systemctl is-active subway-kafka-publisher subway-stream-consumer subway-stream-api subway-web subway-collector
+sudo systemctl enable --now subway-stream-api subway-web
+systemctl is-active subway-kafka-publisher subway-stream-api subway-web subway-collector
 ```
 
 웹은 `LIVE_SNAPSHOT_URL=http://127.0.0.1:8787/snapshot` 환경변수로 연결합니다.
