@@ -365,7 +365,6 @@ dialog dd b { color: var(--ink); }
 .timetable-left { color: var(--ink); font-weight: 700; font-variant-numeric: tabular-nums; }
 .timetable-destination { color: var(--ink); font-weight: 600; }
 .timetable-destination em { margin-left: 6px; color: var(--late); font-style: normal; font-size: 12px; font-weight: 750; }
-.timetable-train-no { color: var(--ink-2); }
 .timetable-group li small { color: var(--ink-2); font-size: 12px; text-align: right; }
 .timetable-group li small.is-live { color: var(--live); font-weight: 700; }
 .timetable-actions { gap: 8px; }

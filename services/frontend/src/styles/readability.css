@@ -121,14 +121,6 @@ button:disabled { cursor: not-allowed; }
   .map-viewport { aspect-ratio: 31 / 25; min-height: 300px; max-height: none; }
   .live-status > span { flex: 1 1 220px; min-width: 0; }
 }
-.timetable-train-no {
-  display: block;
-  margin-top: 3px;
-  font-size: 11px;
-  color: #496761;
-  font-variant-numeric: tabular-nums;
-}
-
 /* 자주 가는 경로: 검색 조건 카드 맨 위. 접으면 한 줄, 펼치면 세로 목록 (최대 5개라 높이가 크게 늘지 않는다) */
 .favorites { margin: 0 0 18px; border-bottom: 1px solid var(--line); }
 .favorites-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 40px; padding-bottom: 12px; cursor: pointer; list-style: none; }
