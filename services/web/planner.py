@@ -103,6 +103,11 @@ def recommend(payload,now=None,runs=None,feed=None):
         # 출발 기준에는 목표 도착이 없어 '몇 분 일찍 도착'을 계산하지 않는다
         result['slack_minutes']=math.floor((deadline.timestamp()-result['arrive_ts'])/60) if deadline else None
     low_transfer=min(earliest,key=lambda x:(x['transfers'],x['arrive_ts']),default=None)
+    # 환승마다 '이전 열차·예정·다음 열차' 칸을 결과에 같이 담는다 (실시간 따라가기 결과를 기다리지 않고 바로 보이게)
+    from route_shift import group_runs,planned_transfers
+    by_line=group_runs(predicted)
+    for result in {id(r):r for r in earliest[:5]+latest[:5]+safe[:5]}.values():
+        result['transfer_options']=planned_transfers(by_line,result,policy)
     covered=sorted({r['line'] for r in runs})
     station_sets={line:{s['station'] for run in runs if run['line']==line for s in run['stops']} for line in covered}
     partial=[{'id':line,'name':LINES[line]['name'],'stations':len(ids),'map_stations':len(LINES[line]['stations'])} for line,ids in station_sets.items() if len(ids)<len(LINES[line]['stations'])]

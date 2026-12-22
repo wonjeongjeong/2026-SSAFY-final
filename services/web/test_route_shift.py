@@ -49,6 +49,14 @@ class RouteShiftTests(unittest.TestCase):
         result = shift('next', deadline=DAY.replace(hour=8, minute=30).isoformat())
         self.assertEqual(result['trip']['slack_minutes'], 5)
 
+    def test_around_returns_neighbours_at_once(self):
+        result = shift(None, trip_id='3-3003', board='07:26', around=2)
+        self.assertEqual([(t['offset'], self.numbers(t)) for t in result['trips']],
+                         [(-1, ['3001', '2201']), (1, ['3005', '2205'])])
+        self.assertEqual((result['more_before'], result['more_after']), (False, False))
+        options = result['trips'][0]['trip']['transfer_options'][0]['options']
+        self.assertEqual([(o['role'], o['trip_id']) for o in options], [('planned', '2-2201'), ('later', '2-2203')])
+
     def test_invalid_input(self):
         with self.assertRaises(ValueError):
             shift('sideways')

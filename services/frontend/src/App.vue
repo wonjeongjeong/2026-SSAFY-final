@@ -41,7 +41,11 @@ const resultsSection = ref(null);
 // 결과 패널은 검색을 시작한 뒤에만 보인다 (검색 전에는 검색 조건 + 노선도만)
 const showResults = computed(() => state.resultsOpen && (state.hasSearched || Boolean(state.result)));
 let requestNumber = 0, refreshTimer, collectorTimer, toastTimer;
-let searchController = null, backgroundSearch = false, shiftNumber = 0, trackNumber = 0, trackInFlight = 0;
+let searchController = null, backgroundSearch = false, shiftNumber = 0, trackNumber = 0, trackInFlight = 0, neighborNumber = 0;
+// 이전차·다음차 미리 받기: 경로를 고르면 앞뒤 3대씩 받아 두고 누르면 바로 보여준다
+// { key, trips: { offset: { trip, departed } | { reason } }, min, max: 끝이 확인된 자리(없으면 null), loading: 받는 중인 기준 offset 목록 }
+const neighbors = reactive({ key: null, trips: {}, min: null, max: null, loading: [] });
+const NEIGHBOR_SPAN = 3;
 
 const stationById = computed(() => new Map((state.network?.stations || []).map((station) => [station.id, station])));
 const originName = computed(() => stationById.value.get(state.origin)?.name || '출발역');
@@ -66,6 +70,9 @@ const trackKey = computed(() => (selectedTrip.value ? `${state.selectedKey}|${st
 const currentTrack = computed(() => (state.track && state.track.key === trackKey.value ? state.track : null));
 // 자세한 내용·노선도에 보일 경로: 따라가기 결과가 있으면 실시간 시각, 없으면 고른 경로
 const shownTrip = computed(() => currentTrack.value?.result?.trip ? { ...currentTrack.value.result.trip, route_key: state.selectedKey } : selectedTrip.value);
+// 환승 칸: 따라가기 결과가 오기 전에는 검색·이전차 결과에 같이 온 칸을 바로 보여준다 (곧 타거나 타고 있는 경로만)
+const trackView = computed(() => currentTrack.value?.result
+  || (trackable(selectedTrip.value) && selectedTrip.value.transfer_options ? { transfers: selectedTrip.value.transfer_options } : null));
 
 function notify(message) {
   state.toast = message;
@@ -166,6 +173,41 @@ const desktopQuery = window.matchMedia?.('(min-width: 1101px)');
 const isDesktop = ref(Boolean(desktopQuery?.matches));
 function onDesktopChange(event) { isDesktop.value = event.matches; }
 function resetShift() { shiftNumber += 1; state.shift = null; state.shiftBusy = false; state.shiftError = ''; }
+const neighborKey = computed(() => (baseTrip.value ? `${state.selectedKey}|${baseTrip.value.legs[0].trip_id}|${state.transferExtraMinutes}` : null));
+function shiftPayload(reference, extra) {
+  const base = baseTrip.value, first = reference.legs[0];
+  return { legs: base.legs.map((leg) => ({ line_id: leg.line_id, direction: leg.direction, origin: leg.origin, destination: leg.destination })),
+    trip_id: first.trip_id, service_date: first.service_date, board_at: first.board_at,
+    ...(state.result?.deadline ? { deadline: state.result.deadline } : {}),
+    transfer_extra_minutes: Number(state.transferExtraMinutes), boarding_seconds: 30, transfer_overrides: state.transferOverrides, ...extra };
+}
+// center 자리의 열차를 기준으로 앞뒤 NEIGHBOR_SPAN대를 받아 offset(추천 열차 = 0) 자리에 채운다
+async function loadNeighbors(center) {
+  const key = neighborKey.value, reference = center ? neighbors.trips[center]?.trip : baseTrip.value;
+  if (!key || !reference || neighbors.loading.includes(center)) return;
+  neighbors.loading.push(center);
+  const request = neighborNumber;
+  try {
+    const response = await fetch('/api/route/shift', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(shiftPayload(reference, { around: NEIGHBOR_SPAN })) });
+    const value = await response.json();
+    if (request !== neighborNumber || neighbors.key !== key || !response.ok) return;
+    for (const item of value.trips) {
+      const offset = center + item.offset;
+      if (offset && !neighbors.trips[offset]) neighbors.trips[offset] = item.trip ? { trip: { ...item.trip, route_key: state.selectedKey }, departed: item.departed } : { reason: item.reason };
+    }
+    const offsets = value.trips.map((item) => center + item.offset);
+    if (!value.more_before) neighbors.min = Math.min(center, ...offsets);
+    if (!value.more_after) neighbors.max = Math.max(center, ...offsets);
+  } catch { /* 미리 받기 실패는 누를 때 다시 묻는다 */ } finally {
+    if (request === neighborNumber) neighbors.loading = neighbors.loading.filter((item) => item !== center);
+  }
+}
+watch(neighborKey, (key) => {
+  neighborNumber += 1;
+  Object.assign(neighbors, { key, trips: {}, min: null, max: null, loading: [] });
+  if (key) loadNeighbors(0);
+}, { immediate: true });
 function chooseCategory(category) {
   if (category !== state.category) resetShift();
   state.category = category;
@@ -176,6 +218,21 @@ function selectTrip(key) { state.selectedKey = key; resetShift(); }
 async function shiftTrip(step) {
   const base = baseTrip.value, current = selectedTrip.value;
   if (!base || !current || state.shiftBusy) return;
+  // 미리 받아 둔 열차가 있으면 바로 보여주고, 끝 가까이 가면 그 너머를 뒤에서 더 받는다
+  const offset = (state.shift?.offset || 0) + (step === 'prev' ? -1 : 1);
+  const cached = neighbors.key === neighborKey.value ? neighbors.trips[offset] : null;
+  const end = step === 'prev' ? neighbors.min : neighbors.max;
+  if (offset === 0 || cached?.trip || (end !== null && (step === 'prev' ? offset < end : offset > end))) {
+    shiftNumber += 1;
+    state.shiftError = '';
+    if (offset === 0) state.shift = null;
+    else if (cached?.trip) state.shift = { key: state.selectedKey, trip: cached.trip, offset, departed: cached.departed };
+    else { state.shiftError = step === 'prev' ? '더 이전 열차가 없어요.' : '더 다음 열차가 없어요.'; return; }
+    const dir = step === 'prev' ? -1 : 1;
+    if (offset && end === null && [offset + dir, offset + 2 * dir].some((o) => o !== 0 && !neighbors.trips[o])) loadNeighbors(offset);
+    return;
+  }
+  if (cached?.reason) { state.shiftError = cached.reason; return; }
   const request = ++shiftNumber, key = state.selectedKey;
   const first = current.legs[0];
   state.shiftBusy = true;
@@ -424,7 +481,7 @@ onUnmounted(() => {
         <JourneyResults ref="resultsSection" :result="state.result" :routes="routes" :category="state.category" :selected-key="state.selectedKey" :time-mode="state.timeMode"
           :origin-name="originName" :destination-name="destinationName" :network="state.network" :busy="state.busy"
           :update-note="state.updateNote" :detail-trip="shownTrip" :shift="state.shift"
-          :track="currentTrack?.result" :track-waiting="currentTrack?.waiting" :track-error="state.trackError" :planned-arrival="selectedTrip?.arrive_at" @pick-transfer="pickTransfer" @take-detour="takeDetour"
+          :track="trackView" :track-waiting="currentTrack?.waiting" :track-error="state.trackError" :planned-arrival="selectedTrip?.arrive_at" @pick-transfer="pickTransfer" @take-detour="takeDetour"
           :shift-busy="state.shiftBusy" :shift-error="state.shiftError" @shift="shiftTrip" @select-category="chooseCategory"
           @select-trip="selectTrip" @refresh="refreshNow" @close="state.resultsOpen = false" />
     </div>

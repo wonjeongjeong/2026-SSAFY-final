@@ -1,6 +1,7 @@
 """보고 있는 경로의 열차를 다루는 두 기능. 둘 다 같은 노선·방향·승하차역(같은 길)을 유지한다.
 
 shift_route (이전차·다음차): 첫 열차만 한 대 앞·뒤로 옮기고, 환승 뒤 구간은 환승 시간을 지켜 탈 수 있는 가장 빠른 열차로 다시 잇는다.
+  around=N이면 앞뒤 N대씩을 한 번에 돌려준다 (화면이 미리 받아 두고 누르면 바로 보여준다).
   추천 계산은 '지금 탈 수 있는' 열차만 보지만(prediction.close_passed_boardings), 실제로는 그 앞 열차를 탔을 수도 있어서
   이전차는 이미 출발한 것으로 보이는 열차도 보여주고 departed로 표시한다.
 
@@ -95,10 +96,7 @@ def live_runs(runs, reference, now, feed, lines=None):
         start = datetime.fromtimestamp(reference, KST)
         feed = live_snapshot(history_days=history_days_between(start, start + timedelta(hours=4)))
     predicted, _ = apply_live(relevant, feed, now)
-    by_line = defaultdict(list)
-    for run in predicted:
-        by_line[(run['line'], run['direction'])].append(run)
-    return by_line, feed
+    return group_runs(predicted), feed
 
 
 def candidates(by_line, item, after=-math.inf):
@@ -146,8 +144,10 @@ def service_runs(payload):
 def shift_route(payload, now=None, runs=None, feed=None):
     now = now or datetime.now(KST)
     legs = pattern(payload)
-    step = payload.get('step')
-    if step not in ('prev', 'next'):
+    step, around = payload.get('step'), payload.get('around')
+    if around is not None:
+        around = integer(around, 1, 5, '앞뒤 열차 수')
+    elif step not in ('prev', 'next'):
         raise ValueError('이전차·다음차를 확인해 주세요.')
     trip_id = payload.get('trip_id')
     try:
@@ -163,23 +163,38 @@ def shift_route(payload, now=None, runs=None, feed=None):
     # 첫 구간: 같은 노선·방향으로 출발역→내릴 역을 가는 열차를 출발 순서로 세우고 기준 열차의 앞/뒤를 고른다
     found = candidates(by_line, legs[0])
     position = next((n for n, c in enumerate(found) if c[1] == trip_id), None)
-    if position is None:   # 기준 열차가 범위에 없으면 출발 시각으로 자리를 찾는다
-        target = (sum(c[0] < reference for c in found) - 1 if step == 'prev'
-                  else sum(c[0] <= reference for c in found))
-    else:
-        target = position - 1 if step == 'prev' else position + 1
-    if not 0 <= target < len(found):
+
+    def target(direction, k):   # 기준 열차에서 k대 앞(prev)·뒤(next)의 자리
+        if position is None:   # 기준 열차가 범위에 없으면 출발 시각으로 자리를 찾는다
+            return (sum(c[0] < reference for c in found) - k if direction == 'prev'
+                    else sum(c[0] <= reference for c in found) + k - 1)
+        return position - k if direction == 'prev' else position + k
+
+    def build(n):
+        _, _, run, (i, j) = found[n]
+        departed = not run['stops'][i]['can_board'] or run['stops'][i]['departure'] < now.timestamp()
+        # 나머지 구간: 환승 시간을 지켜 탈 수 있는 가장 빠른 열차 (이미 출발한 것으로 보이는 열차도 포함, 시각만 본다)
+        chosen, blocked = connect(by_line, legs, [leg(run, i, j)], policy)
+        if chosen is None:
+            return {'trip': None, 'reason': f"{STATIONS[legs[blocked]['origin']]['name']}에서 이어 탈 열차가 없어요."}
+        trip = summary(chosen, policy, now, deadline)
+        trip['transfer_options'] = planned_transfers(by_line, trip, policy)
+        return {'trip': trip, 'departed': departed}
+
+    if around is not None:
+        trips = []
+        for direction, sign in (('prev', -1), ('next', 1)):
+            for k in range(1, around + 1):
+                n = target(direction, k)
+                if 0 <= n < len(found):
+                    trips.append({'offset': sign * k, **build(n)})
+        return {'as_of': now.isoformat(), 'trips': sorted(trips, key=lambda t: t['offset']),
+                'more_before': target('prev', around + 1) >= 0, 'more_after': target('next', around + 1) < len(found)}
+    n = target(step, 1)
+    if not 0 <= n < len(found):
         return {'as_of': now.isoformat(), 'trip': None,
                 'reason': '더 이전 열차가 없어요.' if step == 'prev' else '더 다음 열차가 없어요.'}
-    _, _, run, (i, j) = found[target]
-    departed = not run['stops'][i]['can_board'] or run['stops'][i]['departure'] < now.timestamp()
-
-    # 나머지 구간: 환승 시간을 지켜 탈 수 있는 가장 빠른 열차 (이미 출발한 것으로 보이는 열차도 포함, 시각만 본다)
-    chosen, blocked = connect(by_line, legs, [leg(run, i, j)], policy)
-    if chosen is None:
-        return {'as_of': now.isoformat(), 'trip': None,
-                'reason': f"{STATIONS[legs[blocked]['origin']]['name']}에서 이어 탈 열차가 없어요."}
-    return {'as_of': now.isoformat(), 'trip': summary(chosen, policy, now, deadline), 'departed': departed}
+    return {'as_of': now.isoformat(), **build(n)}
 
 
 def track_route(payload, now=None, runs=None, feed=None):
@@ -219,18 +234,7 @@ def track_route(payload, now=None, runs=None, feed=None):
             return {'as_of': now.isoformat(), 'trip': None, 'live': live_info(feed),
                     'reason': f"{STATIONS[item['origin']]['name']}에서 이어 탈 열차가 없어요."}
         if rule['basis'] != 'same_train':   # 같은 열차가 번호만 바뀌는 곳은 고를 게 없다
-            earlier = index - 1 if index > 0 and found[index - 1][0] >= arrival else None
-            later = index + 1 if index + 1 < len(found) else None
-            options = []
-            for role, n in (('earlier', earlier), ('planned', index), ('later', later)):
-                if n is None:
-                    continue
-                departure, run_id, run, (i, j) = found[n]
-                rest, _ = connect(by_line, legs, chosen + [leg(run, i, j)], policy)
-                options.append({'role': role, 'trip_id': run_id,
-                                'board_at': datetime.fromtimestamp(departure, KST).isoformat(),
-                                'arrive_at': datetime.fromtimestamp(rest[-1]['arrive_ts'], KST).isoformat() if rest else None,
-                                'tight': departure < strict, 'margin_seconds': round(departure - loose)})
+            options = options_at(by_line, legs, chosen, found, index, policy, strict, loose)
             transfers.append({'leg_index': k, 'station': item['origin'], 'missed': missed, 'options': options})
             if pushed is None and (missed or index > first) and found[index][0] >= now.timestamp():
                 pushed = k
@@ -261,6 +265,50 @@ def detour(by_line, legs, chosen, k, policy, now, deadline):
             'arrive_at': trip['arrive_at'], 'lines': [l['line_id'] for l in trip['legs'][k:]],
             'legs': [{'line_id': l['line_id'], 'direction': l['direction'], 'origin': l['origin'],
                       'destination': l['destination'], 'trip_id': l['trip_id']} for l in trip['legs'][k:]]}
+
+
+def options_at(by_line, legs, chosen, found, index, policy, strict, loose):
+    """len(chosen)번째 구간으로 갈아탈 때의 세 칸. found는 내린 뒤 떠나는 열차들(candidates), index는 예정 열차."""
+    earlier = index - 1 if index > 0 else None   # found는 모두 도착 뒤 출발: 뛰어서 탔을 수도 있다
+    later = index + 1 if index + 1 < len(found) else None
+    options = []
+    for role, n in (('earlier', earlier), ('planned', index), ('later', later)):
+        if n is None:
+            continue
+        departure, run_id, run, (i, j) = found[n]
+        rest, _ = connect(by_line, legs, chosen + [leg(run, i, j)], policy)
+        options.append({'role': role, 'trip_id': run_id,
+                        'board_at': datetime.fromtimestamp(departure, KST).isoformat(),
+                        'arrive_at': datetime.fromtimestamp(rest[-1]['arrive_ts'], KST).isoformat() if rest else None,
+                        'tight': departure < strict, 'margin_seconds': round(departure - loose)})
+    return options
+
+
+def planned_transfers(by_line, trip, policy):
+    """검색·이전차 결과 경로의 환승 칸 (실시간 따라가기 결과가 오기 전에 바로 보이게). trip은 summarize 결과."""
+    legs = [{'line': l['line_id'], 'direction': l['direction'], 'origin': l['origin'], 'destination': l['destination']}
+            for l in trip['legs']]
+    transfers = []
+    for k in range(1, len(legs)):
+        rule = transfer(policy, legs[k - 1], legs[k])
+        if rule['basis'] == 'same_train':
+            continue
+        arrival = trip['legs'][k - 1]['arrive_ts']
+        found = candidates(by_line, legs[k], arrival)
+        index = next((n for n, c in enumerate(found) if c[1] == trip['legs'][k]['trip_id']), None)
+        if index is None:
+            continue
+        transfers.append({'leg_index': k, 'station': legs[k]['origin'], 'missed': False,
+                          'options': options_at(by_line, legs, trip['legs'][:k], found, index, policy,
+                                                arrival + rule['total_seconds'], arrival + rule['walk_seconds'])})
+    return transfers
+
+
+def group_runs(runs):
+    by_line = defaultdict(list)
+    for run in runs:
+        by_line[(run['line'], run['direction'])].append(run)
+    return by_line
 
 
 def live_info(feed):
