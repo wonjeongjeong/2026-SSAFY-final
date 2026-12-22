@@ -6,6 +6,8 @@ const props = defineProps({
   originName: String, destinationName: String, network: Object, busy: Boolean, updateNote: String,
   // track: 보고 있는 경로의 실시간 따라가기 결과 (서버 /api/route/track). plannedArrival: 따라가기 전 처음 도착 시각
   track: Object, trackError: String, plannedArrival: String,
+  // trackWaiting: 환승 열차·다른 길을 누르고 서버 결과를 기다리는 중 { leg_index, trip_id | detour }
+  trackWaiting: Object,
   // detailTrip: 자세한 내용에 보일 경로 (이전차·다음차로 옮겼으면 그 열차). shift: { offset, departed }
   detailTrip: Object, shift: Object, shiftBusy: Boolean, shiftError: String, timeMode: { type: String, default: 'arrive' },
 });
@@ -107,6 +109,9 @@ const trackChange = computed(() => (props.track?.trip && props.plannedArrival
 const transferAt = (index) => props.track?.transfers?.find((item) => item.leg_index === index) || null;
 const optionLabel = (option) => ({ earlier: '이전 열차', planned: '예정', later: '다음 열차' })[option.role];
 // 환승이 밀렸을 때 그 환승역부터 더 빠른 다른 노선 (서버가 2분 이상 빠를 때만 준다)
+const waitingAt = (index) => (props.trackWaiting?.leg_index === index ? props.trackWaiting : null);
+// 누른 열차는 결과가 오기 전에도 바로 '고른 것'으로 표시한다
+const pressed = (index, option) => (waitingAt(index)?.trip_id ? waitingAt(index).trip_id === option.trip_id : option.role === 'planned');
 const detourAt = (index) => (props.track?.detour?.leg_index === index ? props.track.detour : null);
 // 지금 달리는 열차가 1분 이상 늦거나 빠를 때만 (실시간으로 확인된 구간)
 function legDelay(leg) {
@@ -160,11 +165,12 @@ function legDelay(leg) {
                 <p v-if="transferAt(leg.index).missed" class="transfer-missed">⚠ 지연 때문에 예정 열차를 놓칠 수 있어요. 탈 수 있는 열차로 다시 계산했어요.</p>
                 <!-- 실제로 탄 열차를 누르면 그 열차로 뒤 구간·도착을 다시 계산한다 -->
                 <div class="transfer-options" role="group" :aria-label="`${stationName(transferAt(leg.index).station)}에서 탈 열차`">
-                  <button v-for="option in transferAt(leg.index).options" :key="option.trip_id" type="button" :aria-pressed="option.role === 'planned'" @click="emit('pick-transfer', leg.index, option.trip_id)">
+                  <button v-for="option in transferAt(leg.index).options" :key="option.trip_id" type="button" :aria-pressed="pressed(leg.index, option)" :disabled="!!waitingAt(leg.index)" @click="emit('pick-transfer', leg.index, option.trip_id)">
                     <em>{{ optionLabel(option) }}</em><span>{{ time(option.board_at) }} 탑승 → {{ option.arrive_at ? `${arrival(option.arrive_at)} 도착` : '이후 열차 없음' }}</span>
                   </button>
                 </div>
-                <button v-if="detourAt(leg.index)" type="button" class="transfer-detour" @click="emit('take-detour', detourAt(leg.index))">
+                <p v-if="waitingAt(leg.index)" class="transfer-waiting" aria-live="polite">{{ waitingAt(leg.index).detour ? '다른 길로 바꾸는 중…' : '그 열차로 다시 계산 중…' }}</p>
+                <button v-if="detourAt(leg.index) && !waitingAt(leg.index)" type="button" class="transfer-detour" @click="emit('take-detour', detourAt(leg.index))">
                   다른 길이 {{ detourAt(leg.index).saved_minutes }}분 빨라요 · {{ detourAt(leg.index).lines.map(lineName).join(' → ') }} ({{ arrival(detourAt(leg.index).arrive_at) }} 도착) ›
                 </button>
               </template></div></div>

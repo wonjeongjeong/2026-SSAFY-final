@@ -29,7 +29,8 @@ const state = reactive({
   toast: '',
   // favorites: 자주 가는 경로 (이 브라우저 localStorage, favorites.js)
   favorites: [],
-  // track: 보고 있는 경로의 실시간 따라가기 { key, picks: { 구간 번호: 탄 열차 trip_id }, detour: 고른 다른 길 { leg_index, legs }, result }
+  // track: 보고 있는 경로의 실시간 따라가기 { key, picks: { 구간 번호: 탄 열차 trip_id }, detour: 고른 다른 길 { leg_index, legs }, result,
+  //   waiting: 누른 뒤 결과를 기다리는 중 { leg_index, trip_id | detour: true } (서버가 몇 초 걸려도 누른 게 바로 보이게) }
   track: null, trackError: '',
   // shift: 고른 경로의 이전차·다음차 { key, trip, offset(0 = 추천 열차, -1 = 한 대 앞), departed }
   shift: null, shiftBusy: false, shiftError: '',
@@ -40,7 +41,7 @@ const resultsSection = ref(null);
 // 결과 패널은 검색을 시작한 뒤에만 보인다 (검색 전에는 검색 조건 + 노선도만)
 const showResults = computed(() => state.resultsOpen && (state.hasSearched || Boolean(state.result)));
 let requestNumber = 0, refreshTimer, collectorTimer, toastTimer;
-let searchController = null, backgroundSearch = false, shiftNumber = 0, trackNumber = 0;
+let searchController = null, backgroundSearch = false, shiftNumber = 0, trackNumber = 0, trackInFlight = 0;
 
 const stationById = computed(() => new Map((state.network?.stations || []).map((station) => [station.id, station])));
 const originName = computed(() => stationById.value.get(state.origin)?.name || '출발역');
@@ -297,15 +298,20 @@ function trackable(trip) {
   const now = Date.now() / 1000;
   return trip && trip.arrive_ts > now && trip.board_ts < now + 3600;
 }
-async function trackTrip() {
+// idle: 15초 갱신·화면 복귀처럼 저절로 부르는 것. 이미 기다리는 요청이 있으면 건너뛴다
+// (새 요청이 앞 요청의 결과를 버려서, 누른 열차 결과가 15초 더 늦게 보이던 것, 12/22)
+async function trackTrip({ idle = false } = {}) {
   const plan = selectedTrip.value, key = trackKey.value;
-  if (!trackable(plan) || document.visibilityState !== 'visible') return;
-  const track = state.track?.key === key ? state.track : (state.track = { key, picks: {}, detour: null, result: null });
+  if (!trackable(plan) || document.visibilityState !== 'visible' || (idle && trackInFlight)) return;
+  // state.track을 다시 읽어야 반응형(프록시) 객체다: 새로 만든 객체를 그대로 쓰면 첫 결과가 아래 비교에서 버려졌다
+  if (state.track?.key !== key) state.track = { key, picks: {}, detour: null, result: null, waiting: null };
+  const track = state.track;
   const picks = track.picks;
   // 다른 길을 골랐으면 그 환승역부터 경로를 바꿔 보낸다
   const legs = track.detour ? [...plan.legs.slice(0, track.detour.leg_index), ...track.detour.legs] : plan.legs;
   const firstPick = Math.min(...Object.keys(picks).map(Number));
   const request = ++trackNumber;
+  trackInFlight = request;
   try {
     const response = await fetch('/api/route/track', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({
       // 고른 열차는 picked, 그 뒤 구간은 서버가 다시 잇는다 (trip_id 없음)
@@ -319,9 +325,12 @@ async function trackTrip() {
     if (request !== trackNumber || state.track !== track) return;
     if (!response.ok) throw new Error(value.error || '실시간 정보를 확인하지 못했어요.');
     track.result = value;
+    track.waiting = null;
     state.trackError = '';
   } catch (error) {
-    if (request === trackNumber) state.trackError = error.message;
+    if (request === trackNumber) { state.trackError = error.message; track.waiting = null; }
+  } finally {
+    if (trackInFlight === request) trackInFlight = 0;
   }
 }
 // 환승에서 실제로 탄 열차를 고르면 그 뒤 구간을 다시 계산
@@ -329,6 +338,7 @@ function pickTransfer(index, tripId) {
   if (!state.track || state.track.key !== trackKey.value) return;
   const picks = Object.fromEntries(Object.entries(state.track.picks).filter(([key]) => Number(key) < index));
   state.track.picks = { ...picks, [index]: tripId };
+  state.track.waiting = { leg_index: index, trip_id: tripId };
   trackTrip();
 }
 // 환승역부터 다른 노선으로 바꾸기: 그 뒤에 골랐던 열차는 지운다
@@ -336,6 +346,7 @@ function takeDetour(detour) {
   if (!state.track || state.track.key !== trackKey.value) return;
   state.track.picks = Object.fromEntries(Object.entries(state.track.picks).filter(([key]) => Number(key) < detour.leg_index));
   state.track.detour = { leg_index: detour.leg_index, legs: detour.legs };
+  state.track.waiting = { leg_index: detour.leg_index, detour: true };
   trackTrip();
 }
 watch(trackKey, () => { state.track = null; state.trackError = ''; trackTrip(); });
@@ -347,7 +358,7 @@ function refreshNow() {
 }
 function onVisibility() {
   if (document.visibilityState !== 'visible') return;
-  trackTrip();
+  trackTrip({ idle: true });
   if (canRefresh()) search({ background: true });
 }
 
@@ -372,7 +383,7 @@ onMounted(async () => {
     // 처음 열 때는 역만 채우고 검색하지 않는다: 사용자가 '검색'을 누를 때 계산 (불필요한 서버 계산·검색 중 입력 변경 방지)
     refreshTimer = window.setInterval(() => {
       if (document.visibilityState !== 'visible') return;
-      trackTrip();
+      trackTrip({ idle: true });
       if (canRefresh()) search({ background: true });
     }, 15_000);
     collectorTimer = window.setInterval(refreshCollector, 30_000);
@@ -413,7 +424,7 @@ onUnmounted(() => {
         <JourneyResults ref="resultsSection" :result="state.result" :routes="routes" :category="state.category" :selected-key="state.selectedKey" :time-mode="state.timeMode"
           :origin-name="originName" :destination-name="destinationName" :network="state.network" :busy="state.busy"
           :update-note="state.updateNote" :detail-trip="shownTrip" :shift="state.shift"
-          :track="currentTrack?.result" :track-error="state.trackError" :planned-arrival="selectedTrip?.arrive_at" @pick-transfer="pickTransfer" @take-detour="takeDetour"
+          :track="currentTrack?.result" :track-waiting="currentTrack?.waiting" :track-error="state.trackError" :planned-arrival="selectedTrip?.arrive_at" @pick-transfer="pickTransfer" @take-detour="takeDetour"
           :shift-busy="state.shiftBusy" :shift-error="state.shiftError" @shift="shiftTrip" @select-category="chooseCategory"
           @select-trip="selectTrip" @refresh="refreshNow" @close="state.resultsOpen = false" />
     </div>

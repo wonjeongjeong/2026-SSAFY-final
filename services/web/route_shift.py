@@ -86,9 +86,10 @@ def deadline_of(payload):
         raise ValueError('목표 도착 시각을 확인해 주세요.') from None
 
 
-def live_runs(runs, reference, now, feed):
-    """기준 시각 앞뒤 열차에 실시간·과거 지연을 반영. (line, direction) → 운행 목록으로 묶어 돌려준다."""
-    relevant = [r for r in runs if r['stops'][-1]['arrival'] >= reference - WINDOW
+def live_runs(runs, reference, now, feed, lines=None):
+    """기준 시각 앞뒤 열차에 실시간·과거 지연을 반영. (line, direction) → 운행 목록으로 묶어 돌려준다.
+    lines를 주면 그 노선만 (지연 붙이기가 계산 대부분이라 전체 노선이면 서버에서 몇 초 걸렸다, 12/22)."""
+    relevant = [r for r in runs if (lines is None or r['line'] in lines) and r['stops'][-1]['arrival'] >= reference - WINDOW
                 and r['stops'][0]['departure'] <= reference + 2 * WINDOW]
     if feed is None:
         start = datetime.fromtimestamp(reference, KST)
@@ -157,7 +158,7 @@ def shift_route(payload, now=None, runs=None, feed=None):
     policy = transfer_policy(payload)
     if runs is None:
         runs = service_runs(payload)
-    by_line, _ = live_runs(runs, reference, now, feed)
+    by_line, _ = live_runs(runs, reference, now, feed, {l['line'] for l in legs})
 
     # 첫 구간: 같은 노선·방향으로 출발역→내릴 역을 가는 열차를 출발 순서로 세우고 기준 열차의 앞/뒤를 고른다
     found = candidates(by_line, legs[0])
@@ -194,7 +195,8 @@ def track_route(payload, now=None, runs=None, feed=None):
     pair = base and stop_pair(base, legs[0]['origin'], legs[0]['destination'])
     if not pair:
         raise ValueError('지금 보고 있는 열차의 시간표를 찾지 못했어요. 경로를 다시 검색해 주세요.')
-    by_line, feed = live_runs(runs, base['stops'][pair[0]]['departure'], now, feed)
+    reference = base['stops'][pair[0]]['departure']
+    by_line, feed = live_runs(runs, reference, now, feed, {l['line'] for l in legs})
     run = next(r for r in by_line[(base['line'], base['direction'])] if r['id'] == base['id'])
     chosen = [leg(run, *pair)]
     transfers = []
@@ -236,7 +238,7 @@ def track_route(payload, now=None, runs=None, feed=None):
         chosen.append(leg(run, i, j))
     trip = summary(chosen, policy, now, deadline)
     return {'as_of': now.isoformat(), 'trip': trip, 'transfers': transfers, 'live': live_info(feed),
-            'detour': pushed and detour(by_line, legs, chosen, pushed, policy, now, deadline),
+            'detour': pushed and detour(live_runs(runs, reference, now, feed)[0], legs, chosen, pushed, policy, now, deadline),
             'live_legs': [l['basis'] in LIVE_BASIS or l['board_basis'] in LIVE_BASIS for l in trip['legs']]}
 
 
