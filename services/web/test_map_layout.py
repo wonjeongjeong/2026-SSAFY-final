@@ -41,6 +41,11 @@ class MapLayoutTests(unittest.TestCase):
         gaps = [b - a for a, b in zip(ys, ys[1:])]
         self.assertLess(max(gaps) - min(gaps), 2)   # 가장자리를 1px 단위로 재서 생기는 반올림 차이
 
+    def test_ui_line_labels_all_on_left(self):
+        lines = {s['id']: s['lines'] for s in self.network['stations']}
+        anchors = {v['label']['anchor'] for k, v in self.map['stations'].items() if lines.get(k) == ['UI']}
+        self.assertEqual(anchors, {'end'})
+
     def test_split_keeps_shape(self):
         pieces = split_at([[0, 0], [10, 0], [10, 10]], [5, 15])
         self.assertEqual(pieces, [[[0, 0], [5.0, 0.0]], [[5.0, 0.0], [10, 0], [10.0, 5.0]], [[10.0, 5.0], [10, 10]]])

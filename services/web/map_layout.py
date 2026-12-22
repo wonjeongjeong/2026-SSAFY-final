@@ -14,6 +14,7 @@ LABEL_SIZE = 14.5           # 일반 역 (우이신설선 북한산보국문 크
 TRANSFER_LABEL_SIZE = 17.5  # 환승역
 GAP = 9                     # 역 표시와 이름 사이
 CELL = 120                  # 겹침 검사용 격자 크기
+LINE_SIDES = {'UI': 'W'}   # 이 노선 일반 역 이름은 모두 이쪽 (우이신설선: 4호선을 피해 두 역만 왼쪽에 있어 들쭉날쭉, 12/22)
 CLEARANCE = 30              # 일반 역과 다른 노선 선 사이 최소 거리
 
 
@@ -287,7 +288,9 @@ def place_labels(official, names, lines_of):
         size = TRANSFER_LABEL_SIZE if len(lines_of.get(sid, ())) > 1 else LABEL_SIZE
         width = text_width(name, size)
         best = None
-        for rank, side in enumerate(ORDER[preferred(station['label'])].split()):
+        own = lines_of.get(sid, ())
+        sides = [LINE_SIDES[own[0]]] if len(own) == 1 and own[0] in LINE_SIDES else ORDER[preferred(station['label'])].split()
+        for rank, side in enumerate(sides):
             dx, dy, anchor, box = candidate(station, side, width, size)
             cost = rank * 2
             cost += sum(overlap(box, other) for other in placed.near(box)) * 50
