@@ -93,6 +93,15 @@ def close_passed_boardings(copies,index,feed,now_ts,anchors):
     return closed
 
 
+# 열차별 마지막으로 확인된 지연을 이어 쓰는 최대 시간 (초).
+# feed['delays']는 90초 안에 도착한 열차만 담아서, 열차가 역 사이를 달리는 동안(보통 2분) 실시간이 끊기고
+# 평소 지연(30일 평균)으로 바뀌었다. 15분 = 정상 운행에서 같은 열차의 다음 도착 기록이 들어오는 시간의 99%를 덮는 값
+# (12/15~22 평일 도착 36.9만 건: 대부분 노선 9분, 경의중앙·경춘선 12분, 공항철도 15분 안).
+# 15분 넘게 확인이 없는 열차는 멈췄거나 운행에서 빠진 경우가 많아 쓰지 않는다.
+# 정확도(실제 도착과의 차이 중간값/열에 아홉): 확인 후 5~10분 18초/57초, 10~15분 26초/84초, 평소 지연 56초/248초.
+VERIFIED_DELAY_MAX_AGE=900
+
+
 def apply_live(runs,feed,now):
     now_ts=now.timestamp();index=defaultdict(list)
     historical={}
@@ -151,6 +160,18 @@ def apply_live(runs,feed,now):
             'updnLine':{'0':'상행','1':'하행'}.get(row.get('direction')),
             'btrainNo':row.get('train_no'),'bstatnNm':row.get('destination'),
             '_position':True,'_stream_delay':True,'_scheduled_at':row.get('scheduled_at')})
+    # 역 사이를 달리는 열차: stream-api known_positions에 붙은 마지막 확인 지연(_verified_run)을 15분까지 이어 쓴다.
+    # 같은 열차라는 확인(시간표 번호·역·예정 시각)이 있는 값만 쓰고, 아래에서 90초 안 도착과 같은 방식으로 짝짓는다.
+    for row in feed.get('known_positions',[]) if feed.get('available') else []:
+        verified=row.get('_verified_run') or {}
+        if not verified.get('number') or not verified.get('scheduled_at'): continue
+        line=BY_LINE_NAME.get(row.get('line')) or API_IDS.get(str(row.get('subwayId')))
+        observations.append({'subwayId':next((k for k,v in API_IDS.items() if v==line),''),
+            'statnNm':verified.get('station'),'recptnDt':verified.get('observed_at'),
+            'updnLine':{'0':'상행','1':'하행'}.get(str(row.get('updnLine'))),
+            'btrainNo':verified.get('number'),'bstatnNm':row.get('statnTnm'),
+            '_position':True,'_stream_delay':True,'_scheduled_at':verified.get('scheduled_at'),
+            '_max_age':VERIFIED_DELAY_MAX_AGE})
     for row in feed.get('positions',[]) if feed.get('available') else []:
         if feed.get('source')=='kafka_redis': continue  # use bounded, timetable-verified anchors
         status=str(row.get('trainSttus'))
@@ -165,7 +186,7 @@ def apply_live(runs,feed,now):
         line=API_IDS.get(str(row.get('subwayId')))
         sid=station_id(line,row.get('statnNm'))
         observed=parse_time(row.get('recptnDt'))
-        if observed is None or not -5<=now_ts-observed<=(90 if row.get('_stream_delay') else 180):
+        if observed is None or not -5<=now_ts-observed<=(row.get('_max_age') or (90 if row.get('_stream_delay') else 180)):
             stats['stale']+=1;continue
         try: eta=0 if row.get('_position') else int(row.get('barvlDt'))
         except (ValueError,TypeError): continue

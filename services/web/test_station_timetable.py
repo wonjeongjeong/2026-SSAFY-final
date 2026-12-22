@@ -36,6 +36,22 @@ class StationTimetableTests(unittest.TestCase):
             result=station_timetable(IDS['강남'],now=now,runs=[train],feed=feed)
             self.assertEqual(sum(len(g['trains']) for g in result['groups']),1)
 
+    def test_last_verified_delay_is_used_for_fifteen_minutes(self):
+        # 선릉에서 2분 늦게 확인된 열차(07:58): 역 사이를 달리는 동안에도 삼성(시간표 08:20)에 2분 늦게 온다고 본다
+        train=run('2','2001',[('강남','07:50'),('역삼','07:53'),('선릉','07:56'),('삼성','08:20'),('종합운동장','08:23')])
+        seen=DAY.replace(hour=7,minute=58).isoformat()
+        position={'line':'2호선','trainNo':'3001','statnNm':'선릉','statnTnm':'종합운동장','updnLine':'1','trainSttus':'1',
+                  'recptnDt':seen,'_verified_run':{'number':'2001','station':'선릉',
+                  'scheduled_at':DAY.replace(hour=7,minute=56).isoformat(),'observed_at':seen}}
+        feed={'available':True,'source':'kafka_redis','delays':[],'positions':[],'known_positions':[position]}
+        def samseong(minute):
+            result=station_timetable(IDS['삼성'],now=DAY.replace(hour=8,minute=minute),runs=[train],feed=feed)
+            return [(t['departure_at'][11:16],t['basis']) for g in result['groups'] for t in g['trains']]
+        self.assertEqual(samseong(12),[('08:22','실시간')])   # 확인 14분 뒤: 이어 씀
+        self.assertEqual(samseong(14),[('08:20','시간표')])   # 16분 뒤: 너무 오래돼 쓰지 않음
+        feed['available']=False                               # 실시간이 끊기면 쓰지 않음
+        self.assertEqual(samseong(12),[('08:20','시간표')])
+
     def test_past_train_is_removed_even_if_historical_average_moves_it_into_future(self):
         now=DAY.replace(hour=7,minute=51)
         first=run('2','2001',[('사당','07:35'),('교대','07:45'),('강남','07:50'),('역삼','07:53'),('선릉','07:56')])
