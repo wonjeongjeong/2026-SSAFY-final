@@ -15,7 +15,33 @@ WINDOW_MINUTES = 60   # 지금부터 이 시간 안에 떠나는 열차
 PER_GROUP = 4         # 노선·방향마다 보여 줄 열차 수
 LINE_ORDER = {line: i for i, line in enumerate(LINES)}
 BASIS_LABEL = {'live_eta': '실시간', 'live_position': '실시간', 'live_projection': '실시간',
-               'historical_average': '평소 지연 반영', 'historical_projection': '앞 구간 지연 반영', 'timetable': '시간표'}
+               'historical_average': '평소 지연 반영', 'historical_projection': '앞 구간 지연 반영', 'timetable': '시간표',
+               'follow_previous': '앞 열차 지연 반영'}
+FOLLOW_SECONDS = 120  # 같은 선로의 뒤 열차는 앞 열차보다 적어도 이만큼(시간표 간격이 더 짧으면 그만큼) 뒤에 온다
+
+
+def keep_order(trains):
+    """같은 선로에서 뒤 열차가 앞 열차를 앞지르지 않게 (12/22: 17:27 열차 실시간 +14분 = 17:41, 17:32 열차 평소 지연 +7분 = 17:39로 뒤집힘).
+
+    trains는 한 역·노선·방향(다음 역)의 시간표 순서 목록. 실시간 정보가 없는 열차(평소 지연·시간표 추정)만 미루고,
+    실시간으로 확인한 열차는 그대로 둔다. 급행은 완행을 앞지를 수 있어 급행·완행을 따로 잇는다.
+    """
+    last = {}
+    for train in trains:
+        previous = last.get(train['express'])
+        last[train['express']] = train
+        if previous is None or str(train.get('basis_code') or '').startswith('live_'):
+            continue
+        at = datetime.fromisoformat
+        gap = min(FOLLOW_SECONDS, max(0, (at(train['scheduled_at']) - at(previous['scheduled_at'])).total_seconds()))
+        shift = max((at(previous['arrival_at']) - at(train['arrival_at'])).total_seconds() + gap,
+                    (at(previous['departure_at']) - at(train['departure_at'])).total_seconds() + gap)
+        if shift <= 0:
+            continue
+        train['arrival_at'] = (at(train['arrival_at']) + timedelta(seconds=shift)).isoformat()
+        train['departure_at'] = (at(train['departure_at']) + timedelta(seconds=shift)).isoformat()
+        train['delay_minutes'] = round((at(train['departure_at']) - at(train['scheduled_at'])).total_seconds() / 60)
+        train['basis'], train['basis_code'] = BASIS_LABEL['follow_previous'], 'follow_previous'
 
 
 def build_index(runs):
@@ -85,6 +111,7 @@ def station_timetable(station, now=None, runs=None, feed=None, minutes=WINDOW_MI
     result = []
     for (line, direction, toward), trains in sorted(groups.items(), key=lambda item: (LINE_ORDER.get(item[0][0], 99), item[0][1], item[0][2])):
         trains.sort(key=lambda t: (t['scheduled_at'], t['departure_at']))   # 시간표 순서
+        keep_order(trains)
         result.append({'line_id': line, 'line_name': LINES[line]['name'], 'direction': direction,
                        'toward': toward, 'trains': trains[:PER_GROUP]})
     return {'station': station, 'name': STATIONS[station]['name'], 'as_of': now.isoformat(), 'minutes': minutes,

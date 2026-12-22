@@ -3,7 +3,7 @@ import copy
 import unittest
 from unittest import mock
 
-from station_timetable import station_timetable
+from station_timetable import keep_order, station_timetable
 from test_planner import DAY, IDS, run
 
 
@@ -124,8 +124,35 @@ class StationTimetableTests(unittest.TestCase):
             r = station_timetable(IDS['서울역'], now=DAY.replace(hour=7, minute=38), runs=self.runs, feed={'available': True})
         trains = next(g for g in r['groups'] if g['toward'] == '숙대입구')['trains']
         self.assertEqual([(t['scheduled_at'][11:16], t['departure_at'][11:16], t['delay_minutes']) for t in trains],
-                         [('07:35', '07:40', 5), ('07:40', '07:40', 0)])
+                         [('07:35', '07:40', 5), ('07:40', '07:42', 2)])   # 뒤 열차는 앞 열차 2분 뒤로 밀림
+        self.assertEqual(trains[1]['basis'], '앞 열차 지연 반영')
         self.assertFalse(any(g['toward'] == '회현' for g in r['groups']))   # 07:33 열차는 이미 떠남
+
+    def test_following_train_never_overtakes(self):
+        # 12/22 강남 방면 실제 화면: 17:27 열차 실시간 +14분(17:41), 17:32 열차는 평소 지연 +7분(17:39)으로 앞질러 보였다
+        def train(scheduled, arrival, basis, express=False):
+            at = lambda hm: f'2026-12-22T{hm}:00+09:00'
+            return {'scheduled_at': at(scheduled), 'arrival_at': at(arrival), 'departure_at': at(arrival),
+                    'basis_code': basis, 'basis': basis, 'express': express,
+                    'delay_minutes': int(arrival[3:]) - int(scheduled[3:])}
+        trains = [train('17:27', '17:41', 'live_position'), train('17:32', '17:39', 'historical_projection'),
+                  train('17:35', '17:52', 'live_position'), train('17:40', '17:44', 'historical_average')]
+        keep_order(trains)
+        self.assertEqual([(t['arrival_at'][11:16], t['delay_minutes']) for t in trains],
+                         [('17:41', 14), ('17:43', 11), ('17:52', 17), ('17:54', 14)])
+        self.assertEqual([t['basis'] for t in trains], ['live_position', '앞 열차 지연 반영', 'live_position', '앞 열차 지연 반영'])
+        # 실시간으로 확인한 열차는 앞 열차 추정 때문에 밀지 않는다
+        trains = [train('17:27', '17:45', 'historical_average'), train('17:32', '17:40', 'live_eta')]
+        keep_order(trains)
+        self.assertEqual(trains[1]['arrival_at'][11:16], '17:40')
+        # 시간표 간격이 2분보다 짧으면 그 간격만큼만, 급행은 완행과 따로 (앞지를 수 있다)
+        trains = [train('17:30', '17:35', 'live_eta'), train('17:31', '17:31', 'timetable'), train('17:32', '17:32', 'timetable', express=True)]
+        keep_order(trains)
+        self.assertEqual([t['arrival_at'][11:16] for t in trains], ['17:35', '17:36', '17:32'])
+        # 이미 충분히 뒤에 오면 그대로
+        trains = [train('17:27', '17:30', 'live_eta'), train('17:32', '17:35', 'historical_average')]
+        keep_order(trains)
+        self.assertEqual((trains[1]['arrival_at'][11:16], trains[1]['basis']), ('17:35', 'historical_average'))
 
     def test_terminal_and_unknown_station(self):
         self.assertEqual(self.result('사당')['groups'], [])   # 사당 출발 열차는 07:30 전에 떠났다
