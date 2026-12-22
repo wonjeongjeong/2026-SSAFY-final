@@ -6,7 +6,7 @@ REPO_ROOT = BASE_DIR.parents[1]
 SECRET_KEY = os.environ.get('DJANGO_SECRET_KEY', 'local-only-change-me')
 DEBUG = os.environ.get('DJANGO_DEBUG', '1') == '1'
 ALLOWED_HOSTS = [host.strip() for host in os.environ.get(
-    'DJANGO_ALLOWED_HOSTS', '127.0.0.1,localhost,3-37-51-10.sslip.io'
+    'DJANGO_ALLOWED_HOSTS', '127.0.0.1,localhost,yeoyu-subway.duckdns.org'
 ).split(',') if host.strip()]
 
 ROOT_URLCONF = 'yeoyu.urls'

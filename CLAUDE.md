@@ -20,7 +20,8 @@
 - 수집 시간: 평일 06:30–09:30, 17:30–20:30
   - 이 시간엔 금지: `subway-collector`·Flink·Kafka·릴레이 재시작, 지연 재계산, 보관·배치 수동 실행 (데이터가 빠지거나 밀림)
   - 허용 (12/22 변경): `subway-web`·`subway-stream-api` 재시작 (데이터 손실 없음, 화면·추천만 몇 초 끊김. 사용자가 몰리는 08시대는 되도록 피함)
-- 공개 주소: `https://3-37-51-10.sslip.io` (nginx → Django(gunicorn) + Vue 127.0.0.1:5173). Netlify·임시 터널은 쓰지 않는다
+- 공개 주소: `https://yeoyu-subway.duckdns.org` (12/22부터, DuckDNS → 탄력적 IP. nginx → Django(gunicorn) + Vue 127.0.0.1:5173). Netlify·임시 터널은 쓰지 않는다
+  - 옛 주소 `3-37-51-10.sslip.io`는 12/22에 끊음(nginx·Django 허용 주소·인증서에서 뺌)
 - 보관: 서버 `data/archive/`(Parquet) + S3 `yeoyu-archive-2026`(서울, 비공개, EC2 IAM 역할 `subway-collector-ssm`의 인라인 정책 `yeoyu-s3`, 접근 키 없음)
 - Mac 도구: Vue 빌드용 node·npm은 `.venv-web/bin` (git 제외), 테스트 python은 pyarrow·psycopg2가 있는 환경
 
@@ -35,7 +36,7 @@
   - `infra/flink.compose.yml`: Flink 실시간 처리 (웹 화면 127.0.0.1:8081)
   - `infra/airflow.compose.yml`: Airflow + Spark 일 배치 (웹 화면 127.0.0.1:8080)
 - nginx: 설정 원본 `infra/nginx/yeoyu.conf`, 서버 실제 파일 `/etc/nginx/sites-available/yeoyu`(복사본, certbot이 443·리디렉트 추가)
-  - 인증서 Let's Encrypt, 2027-03-19까지, certbot.timer로 자동 갱신 (dry-run 성공). 보안 그룹 80·443 열림 (12/19)
+  - 인증서 Let's Encrypt (12/22부터 yeoyu-subway.duckdns.org 하나, 2027-03-22까지), certbot.timer로 자동 갱신. 보안 그룹 80·443 열림 (12/19)
 - 웹 코드 반영 (12/19부터 Django + Vue): 서버 `git pull` →
   Vue(`services/frontend`)가 바뀌었으면 `npm ci --prefix services/frontend && npm run build --prefix services/frontend` →
   `sudo systemctl restart subway-web` (재시작 때 collectstatic·웹 시간표 갱신이 자동으로 돈다)
@@ -154,7 +155,7 @@
   - 짝지은 도착 0 → 하루 약 380건(53%). 중간역은 거의 전부, 지연 중앙값 +6~22초, 5분 넘게 어긋남 1.4~3.1% (12/15~18)
 - 저장소 정리 (1a29692): git에 올라간 __pycache__ 제외, 옛 SQLite 스키마·이전 스크립트 삭제
 - 공개 주소 (b8744ff): Netlify 크레딧 소진(배포마다 차감, 터널 주소가 바뀔 때마다 재배포)으로 옛 터널을 가리켜 502·530
-  → 서버 nginx + sslip.io + Let's Encrypt HTTPS로 고정 주소. 비용 추가 없음
+  → 서버 nginx + sslip.io + Let's Encrypt HTTPS로 고정 주소. 비용 추가 없음 (12/22 DuckDNS 주소로 바꿈)
 
 ## 해결함 (12/19 저녁)
 - 노선도 (92e4c62): 서울시 공식 노선도 배치대로 다시 그림. 2호선 원, 45° 단위 직선, 환승역 흰 캡슐 + 호선 색 원, GTX-A 흰 점선. 역 566·구간 681

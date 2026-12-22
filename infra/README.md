@@ -25,7 +25,7 @@ sudo systemctl daemon-reload
 
 ```bash
 umask 077
-printf 'DJANGO_SECRET_KEY=%s\nDJANGO_ALLOWED_HOSTS=3-37-51-10.sslip.io,127.0.0.1,localhost\nDJANGO_DEBUG=0\n' "$(openssl rand -hex 32)" > config/django.env
+printf 'DJANGO_SECRET_KEY=%s\nDJANGO_ALLOWED_HOSTS=yeoyu-subway.duckdns.org,127.0.0.1,localhost\nDJANGO_DEBUG=0\n' "$(openssl rand -hex 32)" > config/django.env
 ```
 
 `subway-web.service`는 Django/Gunicorn을 127.0.0.1:5173에서 실행하고 Vue 정적 파일은 WhiteNoise로 제공합니다. Vue 소스가 바뀌면 `npm ci`와 `npm run build`를 먼저 실행한 뒤 서비스를 재시작합니다. Nginx 설정과 공개 주소는 그대로입니다.
