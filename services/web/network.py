@@ -245,6 +245,9 @@ def make_network():
                 notice='지도는 공식 노선 연결입니다. 경로는 실제 시간표와 안전하게 매칭한 실시간 정보로 계산하며, 환승 여유와 혼잡 대기 가정은 별도로 표시합니다.')
 
 
+from map_layout import tidy
+
+
 def apply_official_map(network,path=Path(__file__).with_name('metro_map.json')):
     """서울특별시 공식 노선도에서 뽑은 좌표(metro_map.json)로 그림만 바꾼다.
 
@@ -253,6 +256,8 @@ def apply_official_map(network,path=Path(__file__).with_name('metro_map.json')):
     if not path.exists():
         return network
     official=json.loads(path.read_text(encoding='utf-8'))
+    # 역 간격·이름 크기·이름 자리 정리 (map_layout.py, 12/22)
+    tidy(official,network['stations'])
     for station in network['stations']:
         o=official['stations'].get(station['id'])
         if o:
