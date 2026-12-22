@@ -64,7 +64,7 @@ def pattern(payload):
 
 
 def transfer_policy(payload):
-    extra = integer(payload.get('transfer_extra_minutes', 2), 0, 20, '환승 추가 여유')
+    extra = integer(payload.get('transfer_extra_minutes', 1), 0, 20, '환승 추가 여유')
     boarding = integer(payload.get('boarding_seconds', 30), 0, 120, '승차 여유(초)')
     raw = payload.get('transfer_overrides', {})
     if not isinstance(raw, dict) or len(raw) > 100:

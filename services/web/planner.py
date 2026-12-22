@@ -66,7 +66,7 @@ def recommend(payload,now=None,runs=None,feed=None):
     if day_kind((moment-timedelta(days=1 if moment.hour<6 else 0)).date())!='평일':
         raise ValueError('평일 출퇴근 서비스라 주말·공휴일은 지원하지 않아요.')
     safety=integer(payload.get('safety_minutes',5),0,30,'도착 여유')
-    extra=integer(payload.get('transfer_extra_minutes',2),0,20,'환승 추가 여유')
+    extra=integer(payload.get('transfer_extra_minutes',1),0,20,'환승 추가 여유')
     boarding=integer(payload.get('boarding_seconds',30),0,120,'승차 여유(초)')
     skip=integer(payload.get('skip_trains',0),0,2,'탑승 시 보내는 열차 수')
     maximum=integer(payload.get('max_transfers',3),0,4,'최대 환승 횟수')

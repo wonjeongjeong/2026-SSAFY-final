@@ -18,9 +18,17 @@ if _file.exists():
             if a and b and sid and re.fullmatch(r'\d+:\d{2}',value):
                 m,s=map(int,value.split(':'));_table[(sid,a,b)]=m*60+s
 
+# 공식 값이 실제보다 짧은 곳: (역, 노선, 노선) → 걷기 초, 양쪽 방향 같음. 공식 값 대신 쓴다.
+# 서울역 공항철도 승강장은 아주 깊어 공식 3분 7초(4호선)·4분 18초(1호선)로는 못 간다 (실제 이용, 12/22)
+CORRECTIONS={('서울역','4','AR'):480,('서울역','1','AR'):480}
+_corrected={}
+for (name,a,b),walk in CORRECTIONS.items():
+    sid=station_id(a,name)
+    if sid: _corrected[(sid,a,b)]=_corrected[(sid,b,a)]=walk
+
 
 class TransferPolicy:
-    def __init__(self,extra_seconds=120,overrides=None,boarding_seconds=30):
+    def __init__(self,extra_seconds=60,overrides=None,boarding_seconds=30):
         self.extra_seconds=extra_seconds
         self.overrides=overrides or {}
         self.boarding_seconds=boarding_seconds
@@ -38,6 +46,8 @@ class TransferPolicy:
         if exact in self.overrides or pair in self.overrides:
             walk=self.overrides[exact] if exact in self.overrides else self.overrides[pair]
             basis='user';source=None;inferred=False
+        elif (station,from_line,to_line) in _corrected:
+            walk=_corrected[(station,from_line,to_line)];basis='field_correction';source=None;inferred=False
         elif (station,from_line,to_line) in _table:
             walk=_table[(station,from_line,to_line)];basis='official_shortest';source=SOURCE;inferred=False
         elif (station,to_line,from_line) in _table:

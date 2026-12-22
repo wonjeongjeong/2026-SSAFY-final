@@ -20,8 +20,9 @@ const state = reactive({
   network: null, origin: null, destination: null,
   // timeMode: 'arrive' = deadline은 목표 도착 시각, 'depart' = deadline 칸이 출발 시각
   timeMode: 'arrive', deadline: localInput(new Date(Date.now() + 120 * 60_000)),
+  // 환승 추가 여유 기본 1분 (12/22: 2분은 정한 값일 뿐이라 줄임. 공식 걷기 시간엔 내리는 칸 위치·계단 줄이 빠져 0분은 위험)
   // safetyMinutes: '추천 (5분 여유)' 탭의 도착 여유. 화면에서 고르지 않고 5분 고정 (탭이 여유 여부를 고르는 역할)
-  safetyMinutes: 5, transferExtraMinutes: 2, skipTrains: 0, maxTransfers: 3, transferOverrides: {},
+  safetyMinutes: 5, transferExtraMinutes: 1, skipTrains: 0, maxTransfers: 3, transferOverrides: {},
   // pending: 15초 자동 갱신으로 받은 새 결과. 보던 열차가 바뀌지 않게 화면(result)에는 '지금 갱신'을 눌러야 들어간다
   result: null, pending: null, busy: false, searching: false, formError: '', updateNote: '', category: defaultCategory('arrive'), selectedKey: null,
   // resultsOpen: PC에서 결과 패널(검색 조건 옆 카드)을 펼쳤는지. 검색하면 열리고 ✕로 닫는다

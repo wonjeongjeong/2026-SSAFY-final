@@ -29,7 +29,7 @@ def update_trip(payload, now=None):
         raise ValueError('도착역을 다시 선택해 주세요.')
     start_index = integer(payload.get('start_index'), 0, 500, '현재 구간 시작')
     end_index = integer(payload.get('end_index'), 1, 500, '현재 구간 도착')
-    extra = integer(payload.get('transfer_extra_minutes', 2), 0, 20, '환승 추가 여유')
+    extra = integer(payload.get('transfer_extra_minutes', 1), 0, 20, '환승 추가 여유')
     boarding = integer(payload.get('boarding_seconds', 30), 0, 120, '승차 여유(초)')
     maximum = integer(payload.get('max_transfers', 3), 0, 4, '최대 환승 횟수')
     raw_overrides = payload.get('transfer_overrides', {})
