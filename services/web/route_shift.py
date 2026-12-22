@@ -6,10 +6,11 @@ shift_route (이전차·다음차): 첫 열차만 한 대 앞·뒤로 옮기고,
 
 track_route (실시간 따라가기): 경로에 들어 있는 바로 그 열차들의 실시간 시각으로 다시 계산한다. 다른 열차로 바꾸는 건
   지연 때문에 환승을 놓치게 될 때뿐이다. 환승마다 세 가지를 같이 돌려준다:
-    earlier - 한 대 앞: 여유 없이 걷기만 하면 탈 수 있는 열차 (빠듯)
+    earlier - 한 대 앞: 타고 온 열차가 도착한 뒤 떠나는 열차 (뛰어서 탔을 수도 있어 걷는 시간이 모자라도 보여준다)
     planned - 지금 경로의 환승 열차 (놓치게 되면 다음 열차로 바뀌고 missed)
     later   - 놓치면 탈 다음 열차
-  사용자가 실제로 탄 열차를 고르면(picked) 걷기만 맞아도 그 열차를 그대로 쓰고, 그 뒤 구간을 다시 잇는다.
+  사용자가 실제로 탄 열차를 고르면(picked) 도착 뒤에 떠나는 열차면 그대로 쓰고, 그 뒤 구간을 다시 잇는다.
+  고른 열차가 예정이 되므로 다시 한 대 앞이 earlier로 나와, 두 대 앞을 탔어도 한 번씩 눌러 맞출 수 있다.
   환승이 밀렸으면(놓쳤거나 더 늦은 열차를 골랐으면) 그 환승역부터 목적지까지 길을 다시 찾아, 다른 노선이
   DETOUR_MIN_SECONDS 이상 빠를 때만 detour로 알려준다. 사용자가 고르면 화면이 그 환승역부터 경로를 바꿔 다시 보낸다.
 """
@@ -207,7 +208,7 @@ def track_route(payload, now=None, runs=None, feed=None):
         found = candidates(by_line, item, arrival)
         index = next((n for n, c in enumerate(found) if c[1] == item['trip_id']), None) if item['trip_id'] else None
         missed = False
-        if item['trip_id'] and (index is None or found[index][0] < (loose if item['picked'] else strict)):
+        if item['trip_id'] and (index is None or found[index][0] < (arrival if item['picked'] else strict)):
             index, missed = None, True   # 지연으로 그 열차를 탈 수 없게 됨 → 탈 수 있는 다음 열차
         first = next((n for n, c in enumerate(found) if c[0] >= strict), None)
         if index is None:
@@ -216,7 +217,7 @@ def track_route(payload, now=None, runs=None, feed=None):
             return {'as_of': now.isoformat(), 'trip': None, 'live': live_info(feed),
                     'reason': f"{STATIONS[item['origin']]['name']}에서 이어 탈 열차가 없어요."}
         if rule['basis'] != 'same_train':   # 같은 열차가 번호만 바뀌는 곳은 고를 게 없다
-            earlier = index - 1 if index > 0 and found[index - 1][0] >= loose else None
+            earlier = index - 1 if index > 0 and found[index - 1][0] >= arrival else None
             later = index + 1 if index + 1 < len(found) else None
             options = []
             for role, n in (('earlier', earlier), ('planned', index), ('later', later)):

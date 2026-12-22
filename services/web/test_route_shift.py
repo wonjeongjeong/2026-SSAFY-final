@@ -99,6 +99,19 @@ class RouteTrackTests(unittest.TestCase):
         self.assertEqual(self.numbers(picked), ['3003', '2203'])
         self.assertFalse(picked['transfers'][0]['missed'])
 
+    def test_ran_to_earlier_train_than_walking_allows(self):
+        # 교대 08:09 도착, 걷기 2분이면 08:12 열차. 뛰어서 08:10 열차를 탔으면 그것도 고를 수 있다
+        runs = RUNS + [run('2', '2202', [('교대', '08:10'), ('역삼', '08:16')])]
+        payload = lambda second, picked: {'legs': [{**LEGS[0], 'trip_id': '3-3003'}, {**LEGS[1], 'trip_id': second, 'picked': picked}],
+                                          'service_date': '2026-11-17', 'transfer_extra_minutes': 0, 'boarding_seconds': 0,
+                                          'transfer_overrides': {f"{IDS['교대']}:3:2": 120}}
+        result = track_route(payload('2-2203', False), DAY.replace(hour=7, minute=24), runs, {'available': False})
+        self.assertEqual(self.options(result)[0], ('earlier', '2-2202', '08:16', True))   # 08:07 열차는 도착 전이라 안 보임
+        picked = track_route(payload('2-2202', True), DAY.replace(hour=7, minute=24), runs, {'available': False})
+        self.assertEqual(self.numbers(picked), ['3003', '2202'])
+        self.assertEqual(picked['trip']['arrive_at'][11:16], '08:16')
+        self.assertEqual(self.options(picked)[0][0], 'planned')
+
     def test_unknown_first_train(self):
         with self.assertRaises(ValueError):
             track_route({'legs': [{**LEGS[0], 'trip_id': 'gone'}], 'service_date': '2026-11-17'},
