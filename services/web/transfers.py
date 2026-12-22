@@ -4,7 +4,7 @@ from pathlib import Path
 import re
 from functools import lru_cache
 
-from timetable_data import BY_LINE_NAME,STATIONS,station_id
+from timetable_data import BY_LINE_NAME,STATIONS,THROUGH,station_id
 
 SOURCE='https://www.data.go.kr/data/15044419/fileData.do'
 _table={}
@@ -29,6 +29,12 @@ class TransferPolicy:
     def get(self,station,from_line,to_line,from_direction='',to_direction=''):
         exact=f'{station}:{from_line}:{to_line}:{from_direction}:{to_direction}'
         pair=f'{station}:{from_line}:{to_line}'
+        if (station,from_line,from_direction,to_direction) in THROUGH and from_line==to_line:
+            # 같은 열차가 번호만 바꿔 이어 달림 (6호선 응암, 2호선 성수): 내리지 않으니 이동·여유 0
+            return {'station':station,'from_line':from_line,'to_line':to_line,
+                'from_direction':from_direction,'to_direction':to_direction,
+                'walk_seconds':0,'extra_seconds':0,'boarding_seconds':0,'total_seconds':0,
+                'basis':'same_train','source':None,'inferred':False}
         if exact in self.overrides or pair in self.overrides:
             walk=self.overrides[exact] if exact in self.overrides else self.overrides[pair]
             basis='user';source=None;inferred=False

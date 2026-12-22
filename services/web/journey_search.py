@@ -247,7 +247,8 @@ class Search:
             t.update(arrive_at=a['arrive_at'],ready_at=iso(a['arrive_ts']+t['total_seconds']),next_departure=b['board_at'],wait_seconds=round(b['board_ts']-a['arrive_ts']-t['total_seconds']))
             transfers.append(t)
         first,last=legs[0],legs[-1]
-        return {'legs':legs,'transfers':len(legs)-1,'transfer_details':transfers,
+        # 같은 열차가 번호만 바뀌는 곳(basis same_train)은 내리지 않으니 환승으로 세지 않는다
+        return {'legs':legs,'transfers':sum(t['basis']!='same_train' for t in transfers),'transfer_details':transfers,
             'board_at':first['board_at'],'leave_at':first['board_at'],'arrive_at':last['arrive_at'],
             'board_ts':first['board_ts'],'arrive_ts':last['arrive_ts'],
             'duration_minutes':math.ceil((last['arrive_ts']-first['board_ts'])/60),

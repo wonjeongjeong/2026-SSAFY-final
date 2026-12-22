@@ -118,7 +118,34 @@ def build_runs(rows,date,kind=None):
                 'destination':key[5] or STATIONS[chunk[-1]['station']]['name'],
                 'origin_name':key[4],'stops':chunk,'source':chunk[0]['source'],
                 'express':any(s['express'] for s in chunk),'service_date':date.isoformat()})
+    THROUGH.update(through_points(runs))
     return runs,{'unmapped_rows':unmapped,'day_type':kind,'run_count':len(runs)}
+
+
+# (역, 노선, 도착 방향, 출발 방향): 시간표에선 여기서 운행이 끝나고 다른 번호로 다시 시작하지만 실제로는 같은 열차가
+# 계속 달리는 곳 (6호선 응암 순환, 2호선 순환선 성수). 이곳의 같은 노선 '환승'은 내리지 않고 그대로 타고 가는 것이다.
+THROUGH=set()
+THROUGH_GAP=90        # 도착 후 이 시간 안에 같은 역에서 출발하면 이어지는 운행 후보
+THROUGH_SHARE=0.5     # 그 역에 도착하는 운행의 절반 이상이 이어져야 '이어 달리는 곳'으로 본다
+THROUGH_MIN=10        # 하루 몇 편뿐인 우연한 연결(4호선 한성대입구 1편 등)은 제외
+
+
+def through_points(runs):
+    starts=defaultdict(list)
+    for run in runs:
+        if len(run['stops'])>1: starts[(run['line'],run['stops'][0]['station'])].append(run)
+    arrivals=defaultdict(int);linked=defaultdict(int)
+    for run in runs:
+        stops=run['stops']
+        if len(stops)<2: continue
+        end=stops[-1];arrivals[(end['station'],run['line'],run['direction'])]+=1
+        for nxt in starts.get((run['line'],end['station']),[]):
+            first=nxt['stops']
+            # 되돌아 나가는 열차(종착역 회차)는 다른 열차를 타는 것이라 제외: 다음 역이 직전 역과 달라야 한다
+            if 0<=first[0]['departure']-end['arrival']<=THROUGH_GAP and first[1]['station']!=stops[-2]['station']:
+                linked[(end['station'],run['line'],run['direction'],nxt['direction'])]+=1
+                break
+    return {key for key,count in linked.items() if count>=THROUGH_MIN and count>=THROUGH_SHARE*arrivals[key[:3]]}
 
 
 @lru_cache(maxsize=8)

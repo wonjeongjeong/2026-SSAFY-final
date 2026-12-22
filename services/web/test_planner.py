@@ -266,6 +266,31 @@ class EungamLoopTests(unittest.TestCase):
         self.assertEqual(len(runs),2)
 
 
+class ThroughTrainTests(unittest.TestCase):
+    """시간표에선 끝나지만 같은 열차가 번호만 바꿔 이어 달리는 곳 (6호선 응암, 2호선 성수, 12/22)."""
+    def pairs(self,turn_back=False):
+        runs=[]
+        for h in range(6,16):
+            runs.append(run('6',f'60{h:02}',[('새절',f'{h:02}:00'),('응암',f'{h:02}:02')],direction='0'))
+            runs.append(run('6',f'61{h:02}',[('응암',f'{h:02}:02'),('새절' if turn_back else '역촌',f'{h:02}:04')]))
+        return runs
+
+    def test_continuing_runs_are_found(self):
+        from timetable_data import through_points
+        self.assertEqual(through_points(self.pairs()),{(IDS['응암'],'6','0','1')})
+
+    def test_turning_back_is_a_real_change(self):
+        from timetable_data import through_points
+        self.assertEqual(through_points(self.pairs(turn_back=True)),set())
+
+    def test_staying_on_board_needs_no_transfer_time(self):
+        import timetable_data
+        key=(IDS['응암'],'6','0','1')
+        with mock.patch.object(timetable_data,'THROUGH',{key}), mock.patch('transfers.THROUGH',{key}):
+            t=TransferPolicy(120,{},30).get(IDS['응암'],'6','6','0','1')
+        self.assertEqual((t['total_seconds'],t['basis']),(0,'same_train'))
+
+
 class NoRideBackTests(unittest.TestCase):
     """같은 열차를 더 일찍 탈(내릴) 수 있으면 지나쳤다 되돌아오지 않는다 (12/22, 명일→지평이 공덕까지 갔다 왕십리로 돌아옴)."""
     def setUp(self):
