@@ -1,6 +1,7 @@
 <script setup>
 import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue';
 import { isWeekendService, serviceTime, WEEKEND_MESSAGE } from './serviceDay.js';
+import { FAVORITES_KEY, favoriteKey, loadFavorites, saveFavorites, upsertFavorite, removeFavorite, nextServiceDeadline } from './favorites.js';
 import SiteHeader from './components/SiteHeader.vue';
 import IntroBanner from './components/IntroBanner.vue';
 import PlannerSidebar from './components/PlannerSidebar.vue';
@@ -26,6 +27,8 @@ const state = reactive({
   // resultsOpen: PC에서 결과 패널(검색 조건 옆 카드)을 펼쳤는지. 검색하면 열리고 ✕로 닫는다
   hasSearched: false, resultsOpen: false, observations: [], collectorData: null, collectorStatus: '연결 중…', collectorError: '',
   toast: '',
+  // favorites: 자주 가는 경로 (이 브라우저 localStorage, favorites.js)
+  favorites: [],
   // track: 보고 있는 경로의 실시간 따라가기 { key, picks: { 구간 번호: 탄 열차 trip_id }, result }
   track: null, trackError: '',
   // shift: 고른 경로의 이전차·다음차 { key, trip, offset(0 = 추천 열차, -1 = 한 대 앞), departed }
@@ -82,6 +85,43 @@ function invalidate() {
   state.updateNote = '';
   state.formError = '';
 }
+// 자주 가는 경로: 역 번호로 저장하고 이름은 노선도에서 다시 찾는다. 지금 노선도에 없는 역이면 고를 수 없게 표시
+const favoriteItems = computed(() => state.favorites.map((item) => {
+  const origin = stationById.value.get(item.origin), destination = stationById.value.get(item.destination);
+  return { ...item, key: favoriteKey(item), valid: Boolean(origin && destination),
+    originName: origin?.name || '알 수 없는 역', destinationName: destination?.name || '알 수 없는 역' };
+}));
+function storeFavorites(list, message) {
+  if (!saveFavorites(window.localStorage, list)) { notify('이 브라우저에서는 저장할 수 없어요. (개인정보 보호 모드 등)'); return false; }
+  state.favorites = list;
+  if (message) notify(message);
+  return true;
+}
+function saveFavorite() {
+  if (!state.origin || !state.destination || state.origin === state.destination || !/T\d\d:\d\d/.test(state.deadline)) {
+    notify('출발역·도착역과 시각을 먼저 골라 주세요.'); return;
+  }
+  const { list, dropped, replaced } = upsertFavorite(state.favorites,
+    { origin: state.origin, destination: state.destination, mode: state.timeMode, time: state.deadline.slice(11, 16) });
+  storeFavorites(list, replaced ? '저장된 경로의 시각을 바꿨어요.'
+    : dropped.length ? '저장했어요. 5개가 넘어 가장 오래 안 쓴 경로를 지웠어요.' : '자주 가는 경로에 저장했어요.');
+}
+// 누르면 출발·도착·기준·시각(다음 평일)을 채우고 바로 검색한다
+function applyFavorite(key) {
+  const item = favoriteItems.value.find((row) => row.key === key);
+  if (!item?.valid) { notify('역 정보가 바뀌어 이 경로를 쓸 수 없어요. 지우고 다시 저장해 주세요.'); return; }
+  const deadline = nextServiceDeadline(item.time);
+  if (!deadline) return;
+  state.origin = item.origin; state.destination = item.destination;
+  if (item.mode !== state.timeMode) { state.timeMode = item.mode; state.category = defaultCategory(item.mode); }
+  state.deadline = deadline;
+  invalidate();
+  storeFavorites(upsertFavorite(state.favorites, item).list);   // 마지막 사용 시각 갱신 (못 써도 검색은 한다)
+  search({ scroll: true });
+}
+function deleteFavorite(key) { storeFavorites(removeFavorite(state.favorites, key), '자주 가는 경로에서 지웠어요.'); }
+// 다른 탭에서 저장·삭제하면 이 탭 목록도 바로 맞춘다
+function onStorage(event) { if (event.key === FAVORITES_KEY || event.key === null) state.favorites = loadFavorites(window.localStorage); }
 function setOrigin(id) { if (id !== state.origin) { state.origin = id; invalidate(); } }
 function setDestination(id) { if (id !== state.destination) { state.destination = id; invalidate(); } }
 function setDeadline(value) { state.deadline = value; invalidate(); }
@@ -305,6 +345,8 @@ onMounted(async () => {
         state.origin = saved.origin; state.destination = saved.destination;
       }
     } catch { /* ignore invalid saved routes */ }
+    state.favorites = loadFavorites(window.localStorage);
+    window.addEventListener('storage', onStorage);
     await refreshCollector();
     // 처음 열 때는 역만 채우고 검색하지 않는다: 사용자가 '검색'을 누를 때 계산 (불필요한 서버 계산·검색 중 입력 변경 방지)
     refreshTimer = window.setInterval(() => {
@@ -321,6 +363,7 @@ onUnmounted(() => {
   searchController?.abort();
   window.clearInterval(refreshTimer); window.clearInterval(collectorTimer); window.clearTimeout(toastTimer);
   document.removeEventListener('visibilitychange', onVisibility);
+  window.removeEventListener('storage', onStorage);
 });
 </script>
 
@@ -336,6 +379,7 @@ onUnmounted(() => {
         :form-error="state.formError" :searching="state.searching" @update:origin="setOrigin" @update:destination="setDestination" @update:deadline="setDeadline"
         @update:max-transfers="state.maxTransfers = $event; invalidate()" @update:transfer-extra-minutes="state.transferExtraMinutes = $event; invalidate()"
         @update:skip-trains="state.skipTrains = $event; invalidate()" @update:transfer-overrides="state.transferOverrides = $event; invalidate()"
+        :favorites="favoriteItems" @save-favorite="saveFavorite" @apply-favorite="applyFavorite" @remove-favorite="deleteFavorite"
         @set-deadline="setDeadlineAfter" @update:time-mode="setTimeMode" @search="search" @toast="notify" />
       <button v-if="state.result && !state.resultsOpen" type="button" class="reopen-results" @click="state.resultsOpen = true">검색 결과 다시 보기 <span aria-hidden="true">›</span></button>
     </div>

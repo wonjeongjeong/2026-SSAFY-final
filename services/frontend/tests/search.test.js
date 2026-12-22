@@ -4,12 +4,13 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { computed, reactive, ref, watch, nextTick } from 'vue';
 import { isWeekendService, serviceTime, WEEKEND_MESSAGE } from '../src/serviceDay.js';
+import * as favorites from '../src/favorites.js';
 
 function load(file, extra, exports) {
   const source = readFileSync(new URL(`../src/${file}`, import.meta.url), 'utf8')
     .split('<script setup>')[1].split('</script>')[0].replace(/^import .*;$/gm, '');
   const context = vm.createContext({ computed, reactive, ref, watch, onMounted() {}, onUnmounted() {},
-    AbortController, console, isWeekendService, serviceTime, WEEKEND_MESSAGE, ...extra });
+    AbortController, console, isWeekendService, serviceTime, WEEKEND_MESSAGE, ...favorites, ...extra });
   vm.runInContext(`${source}\nglobalThis.exposed = {${exports}};`, context);
   return context.exposed;
 }
