@@ -21,7 +21,8 @@ const state = reactive({
   timeMode: 'arrive', deadline: localInput(new Date(Date.now() + 120 * 60_000)),
   // safetyMinutes: '추천 (5분 여유)' 탭의 도착 여유. 화면에서 고르지 않고 5분 고정 (탭이 여유 여부를 고르는 역할)
   safetyMinutes: 5, transferExtraMinutes: 2, skipTrains: 0, maxTransfers: 3, transferOverrides: {},
-  result: null, busy: false, searching: false, formError: '', updateNote: '', category: defaultCategory('arrive'), selectedKey: null,
+  // pending: 15초 자동 갱신으로 받은 새 결과. 보던 열차가 바뀌지 않게 화면(result)에는 '지금 갱신'을 눌러야 들어간다
+  result: null, pending: null, busy: false, searching: false, formError: '', updateNote: '', category: defaultCategory('arrive'), selectedKey: null,
   // resultsOpen: PC에서 결과 패널(검색 조건 옆 카드)을 펼쳤는지. 검색하면 열리고 ✕로 닫는다
   hasSearched: false, resultsOpen: false, observations: [], collectorData: null, collectorStatus: '연결 중…', collectorError: '',
   tripSession: null, tripBusy: false, tripError: '', toast: '',
@@ -32,7 +33,7 @@ const resultsSection = ref(null);
 // 결과 패널은 검색을 시작한 뒤에만 보인다 (검색 전에는 검색 조건 + 노선도만)
 const showResults = computed(() => state.resultsOpen && (state.hasSearched || Boolean(state.result)));
 let requestNumber = 0, refreshTimer, collectorTimer, toastTimer;
-let searchController = null;
+let searchController = null, backgroundSearch = false;
 
 const stationById = computed(() => new Map((state.network?.stations || []).map((station) => [station.id, station])));
 const originName = computed(() => stationById.value.get(state.origin)?.name || '출발역');
@@ -65,6 +66,7 @@ function invalidate() {
   state.searching = false;
   state.hasSearched = false;
   state.result = null;
+  state.pending = null;
   state.selectedKey = null;
   state.updateNote = '';
   state.formError = '';
@@ -106,10 +108,30 @@ function chooseCategory(category) {
 }
 function selectTrip(key) { state.selectedKey = key; }
 
-async function search({ scroll = false } = {}) {
+// 받은 결과를 화면에 넣는다 (직접 검색은 바로, 자동 갱신 결과는 '지금 갱신'을 누를 때)
+function applyResult(result) {
+  const previous = state.result;
+  state.result = result;
+  state.pending = null;
+  // 목표 시각을 맞추는 경로가 없으면(unreachable) 빈 탭 대신 '가장 빨리 도착'을 보여준다
+  if (state.category !== 'fewest' && !result.routes?.[state.category]?.length && result.routes?.fastest?.length) state.category = 'fastest';
+  if (!routes.value.some((trip) => trip.route_key === state.selectedKey)) state.selectedKey = routes.value[0]?.route_key || null;
+  if (previous?.earliest && result.earliest) {
+    const change = Math.round((result.earliest.arrive_ts - previous.earliest.arrive_ts) / 60);
+    state.updateNote = change ? `이전 계산보다 가장 빠른 도착이 ${Math.abs(change)}분 ${change > 0 ? '늦어졌습니다' : '빨라졌습니다'}.` : '최신 열차 정보를 반영했습니다.';
+  } else state.updateNote = '';
+}
+
+// background=true: 15초 자동 갱신. 결과를 pending에만 담고 화면은 그대로 둔다
+async function search({ scroll = false, background = false } = {}) {
   if (state.tripSession) return updateTrip();
-  // 자동 갱신이 도는 중에 버튼을 누르면: 같은 조건의 계산이므로 그 결과를 기다리되 '찾는 중'을 보여준다
-  if (state.busy) { if (scroll) { state.searching = true; scrollToResults(); } return; }
+  if (state.busy) {
+    if (background) return;
+    // 자동 갱신이 도는 중에 직접 누르면 그 요청을 끊고 바로 화면에 넣을 계산을 새로 한다
+    if (backgroundSearch) searchController?.abort();
+    // 직접 누른 계산이 도는 중이면 그 결과를 기다리되 '찾는 중'을 보여준다
+    else { if (scroll) { state.searching = true; scrollToResults(); } return; }
+  }
   if (!state.origin || !state.destination) {
     state.formError = '출발역과 도착역을 목록에서 선택해 주세요.';
     return;
@@ -125,8 +147,9 @@ async function search({ scroll = false } = {}) {
   state.busy = true;
   state.searching = scroll;   // scroll=true는 버튼으로 누른 검색 (15초 자동 갱신 때는 버튼 모양을 바꾸지 않는다)
   if (scroll) scrollToResults();
-  state.formError = '';
+  if (!background) state.formError = '';
   state.hasSearched = true;
+  backgroundSearch = background;
   if (scroll) state.resultsOpen = true;
   const request = ++requestNumber;
   const controller = new AbortController();
@@ -144,18 +167,13 @@ async function search({ scroll = false } = {}) {
     const result = await response.json();
     if (request !== requestNumber) return;
     if (!response.ok) throw new Error(result.error || '계산에 실패했습니다.');
-    const previous = state.result;
-    state.result = result;
-    // 목표 시각을 맞추는 경로가 없으면(unreachable) 빈 탭 대신 '가장 빨리 도착'을 보여준다
-    if (state.category !== 'fewest' && !result.routes?.[state.category]?.length && result.routes?.fastest?.length) state.category = 'fastest';
-    if (!routes.value.some((trip) => trip.route_key === state.selectedKey)) state.selectedKey = routes.value[0]?.route_key || null;
-    if (previous?.earliest && result.earliest) {
-      const change = Math.round((result.earliest.arrive_ts - previous.earliest.arrive_ts) / 60);
-      state.updateNote = change ? `이전 계산보다 가장 빠른 도착이 ${Math.abs(change)}분 ${change > 0 ? '늦어졌습니다' : '빨라졌습니다'}.` : '최신 열차 정보를 반영했습니다.';
-    } else state.updateNote = '';
+    if (background && state.result) state.pending = result;
+    else applyResult(result);
     try { localStorage.setItem('yeoyu-route', JSON.stringify({ origin: state.origin, destination: state.destination })); } catch { /* storage may be disabled */ }
   } catch (error) {
     if (request !== requestNumber) return;
+    // 자동 갱신 실패는 다음 15초에 다시 받으므로 화면에 오류를 띄우지 않는다
+    if (background) return;
     state.formError = error.message;
     if (state.result) state.updateNote = '갱신 실패 · 이전 계산 결과를 표시합니다.';
   } finally {
@@ -220,11 +238,16 @@ function advanceTrip(continuation) {
   updateTrip();
 }
 function stopTrip() { state.tripSession = null; state.tripError = ''; }
-function refreshNow() { return state.tripSession ? updateTrip() : search(); }
+// '지금 갱신': 뒤에서 받아 둔 결과가 있으면 그걸 바로 보여주고, 없으면 새로 계산한다
+function refreshNow() {
+  if (state.tripSession) return updateTrip();
+  if (state.pending) return applyResult(state.pending);
+  return search();
+}
 function onVisibility() {
   if (document.visibilityState !== 'visible') return;
   if (state.tripSession && state.tripSession.latest?.status !== 'complete') updateTrip();
-  else if (canRefresh()) search();
+  else if (canRefresh()) search({ background: true });
 }
 
 onMounted(async () => {
@@ -246,7 +269,7 @@ onMounted(async () => {
     refreshTimer = window.setInterval(() => {
       if (document.visibilityState !== 'visible') return;
       if (state.tripSession) { if (state.tripSession.latest?.status !== 'complete') updateTrip(); }
-      else if (canRefresh()) search();
+      else if (canRefresh()) search({ background: true });
     }, 15_000);
     collectorTimer = window.setInterval(refreshCollector, 30_000);
     document.addEventListener('visibilitychange', onVisibility);
