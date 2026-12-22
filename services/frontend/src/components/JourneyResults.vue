@@ -4,15 +4,21 @@ import { computed, nextTick, ref } from 'vue';
 const props = defineProps({
   result: Object, routes: { type: Array, default: () => [] }, category: String, selectedKey: String,
   originName: String, destinationName: String, network: Object, busy: Boolean, updateNote: String,
-  tripSession: Object, tripError: String, timeMode: { type: String, default: 'arrive' },
+  tripSession: Object, tripError: String,
+  // detailTrip: 자세한 내용에 보일 경로 (이전차·다음차로 옮겼으면 그 열차). shift: { offset, departed }
+  detailTrip: Object, shift: Object, shiftBusy: Boolean, shiftError: String, timeMode: { type: String, default: 'arrive' },
 });
-const emit = defineEmits(['select-category', 'select-trip', 'refresh', 'start-trip', 'stop-trip', 'advance-trip', 'close']);
+const emit = defineEmits(['select-category', 'select-trip', 'refresh', 'start-trip', 'stop-trip', 'advance-trip', 'close', 'shift']);
 // 탭 순서 = 화면 순서. 출발 시각 기준에는 목표 도착이 없어 '가장 늦게 출발'·'추천 (5분 여유)' 탭을 두지 않는다
 const labels = computed(() => (props.timeMode === 'depart'
   ? { fastest: '가장 빨리 도착', fewest: '환승 적게' }
   : { latest: '가장 늦게 출발', fastest: '가장 빨리 도착', recommended: `추천 (${props.result?.safety_minutes ?? 5}분 여유)`, fewest: '환승 적게' }));
 const late = computed(() => ['latest', 'recommended'].includes(props.category));
-const selectedTrip = computed(() => props.routes.find((trip) => trip.route_key === props.selectedKey) || null);
+const selectedTrip = computed(() => props.detailTrip || props.routes.find((trip) => trip.route_key === props.selectedKey) || null);
+const shiftLabel = computed(() => {
+  const offset = props.shift?.offset || 0;
+  return offset ? `${Math.abs(offset)}대 ${offset < 0 ? '앞' : '뒤'} 열차` : '추천 열차';
+});
 const lineName = (id) => props.network?.lines.find((line) => line.id === id)?.name || id;
 const lineColor = (id) => props.network?.lines.find((line) => line.id === id)?.color || '#66776a';
 // 밝은 노선 색(수인분당선 노랑 등)은 짙은 글자 (서버 network.text_color)
@@ -80,6 +86,14 @@ function feedNote(session) {
         <div v-else class="empty-state"><span>◷</span><div><h3>{{ result.status === 'no_data' ? '계산 가능한 실제 운행이 없습니다.' : '이 조건으로 이용 가능한 경로가 없습니다.' }}</h3><p>목표 시각·환승 조건을 바꾸거나 다른 정렬을 확인해 주세요.</p></div></div>
         <div v-if="selectedKey && routes.some((item) => item.route_key === selectedKey)" ref="detail" id="journey-detail" class="itinerary">
           <div class="itinerary-heading"><h3>{{ originName }}<span>→</span>{{ destinationName }}</h3><span>{{ date(selectedTrip?.board_at) }} · {{ selectedTrip?.duration_minutes }}분</span></div>
+          <!-- 이전차·다음차: 실제로 탄 열차가 추천 열차의 앞·뒤일 수 있어 같은 길로 열차만 바꿔 본다 -->
+          <div v-if="!tripSession" class="train-shift" :aria-busy="shiftBusy">
+            <button type="button" :disabled="shiftBusy" @click="emit('shift', 'prev')">‹ 이전차</button>
+            <div><b>{{ shiftLabel }}</b><span>{{ time(selectedTrip?.board_at) }} 출발 → {{ arrival(selectedTrip?.arrive_at) }} 도착<template v-if="selectedTrip?.slack_minutes != null"> · {{ selectedTrip.slack_minutes >= 0 ? `${selectedTrip.slack_minutes}분 일찍` : `${-selectedTrip.slack_minutes}분 늦음` }}</template></span></div>
+            <button type="button" :disabled="shiftBusy" @click="emit('shift', 'next')">다음차 ›</button>
+          </div>
+          <p v-if="shift?.departed && !tripSession" class="shift-note">이 열차는 이미 출발했을 수 있어요.</p>
+          <p v-if="shiftError" class="shift-note">{{ shiftError }}</p>
           <template v-for="(leg, index) in selectedTrip?.legs || []" :key="`${leg.trip_id}-${index}`">
             <div v-if="selectedTrip.transfer_details[index - 1]?.basis === 'same_train'" class="transfer-event"><span>↳</span><div><b>{{ stationName(selectedTrip.transfer_details[index - 1].station) }} · 내리지 않고 그대로 타고 갑니다</b><p>같은 열차가 여기서 열차 번호만 바뀝니다 (환승 아님)</p></div></div>
             <div v-else-if="selectedTrip.transfer_details[index - 1]" class="transfer-event"><span>↳</span><div><b>{{ stationName(selectedTrip.transfer_details[index - 1].station) }} 환승 · {{ Math.ceil(selectedTrip.transfer_details[index - 1].total_seconds / 60) }}분 소요</b><p>걷기 {{ Math.ceil(selectedTrip.transfer_details[index - 1].walk_seconds / 60) }}분 · 여유 {{ Math.ceil((selectedTrip.transfer_details[index - 1].extra_seconds + selectedTrip.transfer_details[index - 1].boarding_seconds) / 60) }}분 · 대기 {{ Math.max(0, Math.floor(selectedTrip.transfer_details[index - 1].wait_seconds / 60)) }}분</p></div></div>

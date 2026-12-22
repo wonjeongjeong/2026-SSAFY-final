@@ -17,6 +17,7 @@ for path in (str(REPO_ROOT), str(WEB_ROOT), str(REPO_ROOT / 'src')):
 from network import NETWORK  # noqa: E402
 from planner import KST, recommend  # noqa: E402
 from remote_snapshot import snapshot  # noqa: E402
+from route_shift import shift_route  # noqa: E402
 from station_timetable import station_timetable  # noqa: E402
 from trip_tracking import update_trip  # noqa: E402
 
@@ -99,3 +100,4 @@ def post_json(view):
 
 recommendations = post_json(recommend)
 trip_update = post_json(update_trip)
+route_shift = post_json(shift_route)

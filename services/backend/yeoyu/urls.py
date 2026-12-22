@@ -10,4 +10,5 @@ urlpatterns = [
     path('api/station-timetable', views.station_departures, name='station-timetable'),
     path('api/recommendations', views.recommendations, name='recommendations'),
     path('api/trip/update', views.trip_update, name='trip-update'),
+    path('api/route/shift', views.route_shift, name='route-shift'),
 ]
