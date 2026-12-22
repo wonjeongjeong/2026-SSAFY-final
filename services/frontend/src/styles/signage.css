@@ -317,7 +317,7 @@ button, a, input, select, summary { transition: background-color .12s ease-out, 
 #subway-map .station-badge path { fill: var(--sign); }
 #subway-map .station .station-badge text { fill: #fff; font-weight: 750; }
 #subway-map .route-line { filter: none; }
-.zoom-controls { right: 16px; bottom: 16px; padding: 0; border: 1px solid var(--ink); border-radius: var(--radius); background: var(--panel); box-shadow: 0 6px 16px rgb(2 49 57 / .14); overflow: hidden; }
+.zoom-controls { right: 16px; top: 16px; bottom: auto; padding: 0; border: 1px solid var(--ink); border-radius: var(--radius); background: var(--panel); box-shadow: 0 6px 16px rgb(2 49 57 / .14); overflow: hidden; }
 .zoom-controls button { width: 40px; height: 40px; border-radius: 0; color: var(--ink); background: var(--panel); }
 .zoom-controls button:hover { background: var(--fill); }
 .zoom-controls button:last-child { border-left: 1px solid var(--rule); }
@@ -456,4 +456,65 @@ dialog dd b { color: var(--ink); }
   .planner-card .time-mode { margin: 6px 0 24px; }
   .planner-card .time-shortcuts { margin-bottom: 24px; }
   .planner-card .option-fields { margin-bottom: 24px; }
+}
+
+/* ── 여유 AI (말로 묻는 비서): 화면 오른쪽 아래 떠 있는 버튼 → 대화 창 ── */
+.visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+/* 떠 있는 버튼: 화면 오른쪽 아래에 고정. PC에서는 노선도 오른쪽 아래(옛 확대·축소 자리), 휴대폰은 스크롤해도 늘 보인다 */
+.assistant-fab {
+  position: fixed; right: 16px; bottom: calc(16px + env(safe-area-inset-bottom)); z-index: 40;
+  display: inline-flex; align-items: center; gap: 12px; min-height: 64px; padding: 8px 22px 8px 10px;
+  border: 0; border-radius: 32px; background: #1f5fd1; color: #fff; text-align: left; cursor: pointer;
+  box-shadow: 0 12px 28px rgb(20 60 140 / .38), 0 2px 6px rgb(20 60 140 / .2);
+}
+.assistant-fab-icon { width: 46px; height: 46px; flex: 0 0 46px; display: grid; place-items: center; border-radius: 50%; background: #fff; color: #1f5fd1; }
+.assistant-fab-text { display: grid; gap: 2px; }
+.assistant-fab-text b { font-size: 16px; font-weight: 750; letter-spacing: -0.01em; }
+.assistant-fab-text small { font-size: 12.5px; font-weight: 500; color: #dbe7ff; }
+.assistant-fab:hover { background: #1a51b3; }
+.assistant-fab:focus-visible { outline: 3px solid #9cc0ff; outline-offset: 3px; }
+@media (min-width: 1101px) { .assistant-fab { right: 24px; bottom: 56px; } }
+@media (max-width: 1100px) { .page-extras:not(.in-panel) { padding-bottom: 96px; } }
+
+.assistant-dialog { width: min(560px, calc(100vw - 24px)); max-height: min(86vh, 820px); display: none; flex-direction: column; overflow: hidden; }
+.assistant-dialog[open] { display: flex; }
+.assistant-dialog h2 { margin-bottom: 6px; }
+.assistant-lead { margin: 0 0 16px; color: var(--ink-2); font-size: 14px; line-height: 1.6; }
+.assistant-log { flex: 1 1 auto; min-height: 180px; overflow-y: auto; display: flex; flex-direction: column; gap: 10px; padding: 4px 2px 12px; }
+.assistant-examples { display: grid; gap: 8px; }
+.assistant-examples span { color: var(--ink-3); font-size: 12px; font-weight: 700; }
+.assistant-examples button {
+  padding: 11px 14px; text-align: left; border: 1px solid var(--rule); border-radius: var(--radius); background: var(--fill);
+  color: var(--ink); font-size: 14px; line-height: 1.5; cursor: pointer;
+}
+.assistant-examples button:hover { border-color: var(--ink); }
+.assistant-message { max-width: 88%; display: grid; gap: 8px; justify-items: start; }
+.assistant-message p { margin: 0; padding: 11px 14px; border-radius: var(--radius-lg); font-size: 14px; line-height: 1.65; white-space: pre-line; overflow-wrap: anywhere; }
+.assistant-message.user { align-self: flex-end; justify-items: end; }
+.assistant-message.user p { background: var(--sign); color: #fff; border-bottom-right-radius: 4px; }
+.assistant-message.assistant p { background: var(--fill); color: var(--ink); border: 1px solid var(--rule-soft); border-bottom-left-radius: 4px; }
+.assistant-message.is-pending p { display: flex; align-items: center; gap: 10px; color: var(--ink-2); }
+.assistant-message.is-pending .button-spinner { border-color: var(--rule); border-top-color: var(--sign); }
+.assistant-apply {
+  display: inline-flex; align-items: center; gap: 6px; min-height: 40px; padding: 0 14px; border-radius: var(--radius);
+  background: var(--sign); color: #fff; font-size: 13px; font-weight: 700; cursor: pointer; border: 0;
+}
+.assistant-apply .app-icon { color: var(--exit); }
+.assistant-apply:hover { background: var(--sign-2); }
+.assistant-error { margin: 0 0 8px; color: var(--late); font-size: 13px; }
+.assistant-form { display: flex; align-items: flex-end; gap: 8px; padding-top: 12px; border-top: 1px solid var(--rule-soft); }
+.assistant-form textarea {
+  flex: 1; min-height: 48px; max-height: 120px; resize: none; padding: 12px 14px; border: 1px solid var(--rule);
+  border-radius: var(--radius); font: inherit; font-size: 15px; line-height: 1.5; color: var(--ink); background: var(--panel);
+}
+.assistant-form textarea:focus { outline: 2px solid var(--sign); outline-offset: -1px; border-color: var(--sign); }
+.assistant-send { flex: 0 0 48px; height: 48px; display: grid; place-items: center; border: 0; border-radius: var(--radius); background: var(--sign); color: var(--exit); cursor: pointer; }
+.assistant-send:disabled { background: var(--rule); color: var(--ink-3); cursor: not-allowed; }
+.assistant-foot { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 10px; }
+.assistant-foot small { color: var(--ink-3); font-size: 12px; }
+.assistant-foot .text-button { flex: 0 0 auto; white-space: nowrap; min-height: 36px; padding: 0 8px; color: var(--ink); font-size: 13px; font-weight: 650; border-radius: var(--radius); }
+.assistant-foot .text-button:hover { background: var(--fill); }
+@media (max-width: 780px) {
+  .assistant-dialog { max-height: 92vh; }
+  .assistant-message { max-width: 94%; }
 }

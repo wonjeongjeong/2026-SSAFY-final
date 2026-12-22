@@ -13,6 +13,7 @@ import SiteFooter from './components/SiteFooter.vue';
 import MethodDialog from './components/MethodDialog.vue';
 import StationTimetable from './components/StationTimetable.vue';
 import ToastNotice from './components/ToastNotice.vue';
+import AssistantPanel from './components/AssistantPanel.vue';
 
 function localInput(date) {
   return new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Seoul', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false }).format(date).replace(' ', 'T');
@@ -127,6 +128,15 @@ function applyFavorite(key) {
   state.deadline = deadline;
   invalidate();
   storeFavorites(upsertFavorite(state.favorites, item).list);   // 마지막 사용 시각 갱신 (못 써도 검색은 한다)
+  search({ scroll: true });
+}
+// 말로 묻는 비서가 계산한 조건(출발·도착역, 기준, 시각)을 검색 조건에 넣고 바로 검색한다
+function applyPlan(plan) {
+  if (!plan || !stationById.value.has(plan.origin) || !stationById.value.has(plan.destination)) { notify('이 경로를 검색 조건에 넣지 못했어요.'); return; }
+  state.origin = plan.origin; state.destination = plan.destination;
+  if (plan.time_mode !== state.timeMode) { state.timeMode = plan.time_mode === 'depart' ? 'depart' : 'arrive'; state.category = defaultCategory(state.timeMode); }
+  state.deadline = plan.time;
+  invalidate();
   search({ scroll: true });
 }
 function deleteFavorite(key) { storeFavorites(removeFavorite(state.favorites, key), '자주 가는 경로에서 지웠어요.'); }
@@ -493,4 +503,5 @@ onUnmounted(() => {
   <MethodDialog ref="aboutDialog" />
   <StationTimetable ref="timetableDialog" :network="state.network" @select-station="selectStation" />
   <ToastNotice :message="state.toast" />
+  <AssistantPanel @apply-plan="applyPlan" />
 </template>

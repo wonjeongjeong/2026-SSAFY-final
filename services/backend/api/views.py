@@ -1,7 +1,9 @@
+from collections import defaultdict, deque
 from datetime import datetime
 import json
 from pathlib import Path
 import sys
+import time
 
 from django.conf import settings
 from django.http import FileResponse, JsonResponse
@@ -14,6 +16,7 @@ for path in (str(REPO_ROOT), str(WEB_ROOT), str(REPO_ROOT / 'src')):
     if path not in sys.path:
         sys.path.insert(0, path)
 
+import assistant  # noqa: E402
 from network import NETWORK  # noqa: E402
 from planner import KST, recommend  # noqa: E402
 from remote_snapshot import snapshot  # noqa: E402
@@ -91,6 +94,48 @@ def post_json(view):
         except (ValueError, TypeError, OverflowError) as error:
             return json_error(str(error) if isinstance(error, ValueError) else '입력 형식을 확인해 주세요.', 400)
     return wrapped
+
+
+# 말로 묻는 비서: GET = 켜져 있는지(화면이 버튼을 보일지), POST = 질문
+# 공개 주소라 키 사용량을 지키려고 IP마다 1분에 5번, 1시간에 40번까지만 (일꾼 프로세스마다 따로 센다)
+ASSISTANT_LIMITS = ((60, 5), (3600, 40))
+assistant_calls = defaultdict(deque)
+
+
+def client_ip(request):
+    return request.headers.get('X-Real-IP') or request.META.get('REMOTE_ADDR', '')
+
+
+def assistant_allowed(ip, now=None):
+    now = now or time.monotonic()
+    calls = assistant_calls[ip]
+    while calls and now - calls[0] > ASSISTANT_LIMITS[-1][0]:
+        calls.popleft()
+    if any(sum(now - t <= window for t in calls) >= limit for window, limit in ASSISTANT_LIMITS):
+        return False
+    calls.append(now)
+    return True
+
+
+@csrf_exempt
+def assistant_view(request):
+    if request.method == 'GET':
+        return json_response({'enabled': assistant.enabled()})
+    if request.method != 'POST':
+        return json_error('GET 또는 POST만 됩니다.', 405)
+    if not assistant.enabled():
+        return json_error('여유 AI가 아직 설정되지 않았어요.', 503)
+    payload = parse_payload(request)
+    if payload is None:
+        return json_error('요청 크기 또는 입력 형식을 확인해 주세요.', 400)
+    if not assistant_allowed(client_ip(request)):
+        return json_error('질문이 너무 잦아요. 1분쯤 뒤에 다시 물어봐 주세요.', 429)
+    try:
+        return json_response(assistant.answer(payload.get('messages')))
+    except ValueError as error:
+        return json_error(str(error), 400)
+    except assistant.AssistantError as error:
+        return json_error(str(error), 502)
 
 
 recommendations = post_json(recommend)

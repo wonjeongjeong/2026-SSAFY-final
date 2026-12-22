@@ -27,6 +27,14 @@ umask 077
 printf 'DJANGO_SECRET_KEY=%s\nDJANGO_ALLOWED_HOSTS=yeoyu-subway.duckdns.org,127.0.0.1,localhost\nDJANGO_DEBUG=0\n' "$(openssl rand -hex 32)" > config/django.env
 ```
 
+여유 AI(말로 묻는 비서)를 켜려면 같은 파일에 OpenAI 호환 API 설정 세 줄을 더합니다(SSAFY GMS 키 등). 없으면 비서 버튼이 보이지 않고 다른 기능은 그대로입니다.
+
+```bash
+AI_API_KEY=발급받은키
+AI_BASE_URL=https://.../v1        # GMS 안내 페이지의 OpenAI 호환 주소 (/chat/completions 앞까지)
+AI_MODEL=gpt-4o-mini              # GMS에서 쓸 수 있는 모델 이름
+```
+
 `subway-web.service`는 Django/Gunicorn을 127.0.0.1:5173에서 실행하고 Vue 정적 파일은 WhiteNoise로 제공합니다. Vue 소스가 바뀌면 `npm ci`와 `npm run build`를 먼저 실행한 뒤 서비스를 재시작합니다. Nginx 설정과 공개 주소는 그대로입니다.
 
 Kafka publisher가 아직 설정되지 않았다면 EC2 안에서 브로커와 최초 위치 커서를 초기화합니다.
