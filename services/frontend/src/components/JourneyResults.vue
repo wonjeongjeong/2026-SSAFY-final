@@ -1,5 +1,5 @@
 <script setup>
-import { computed } from 'vue';
+import { computed, nextTick, ref } from 'vue';
 
 const props = defineProps({
   result: Object, routes: { type: Array, default: () => [] }, category: String, selectedKey: String,
@@ -35,7 +35,12 @@ const isLiveNote = (text) => text.startsWith('실시간 지연은 평일');
 const liveNote = computed(() => props.result?.warnings?.find(isLiveNote) || '');
 const notices = computed(() => (props.result?.warnings || []).filter((item) => !item.startsWith('시간표 미확보') && !isLiveNote(item)));
 const date = (value) => value ? new Intl.DateTimeFormat('ko-KR', { timeZone: 'Asia/Seoul', month: 'short', day: 'numeric' }).format(new Date(value)) : '';
-const transferBasis = (key) => ({ official_shortest: '공식 최단 이동시간', official_reverse_assumption: '반대 방향 공식 시간으로 추정', user: '직접 설정한 환승시간', unverified_assumption: '환승 시간 자료 없음 · 기본값 적용' })[key] || key;
+const detail = ref(null);
+// 경로를 고르면 아래 자세한 내용이 바로 보이게 내려간다
+function chooseTrip(key) {
+  emit('select-trip', key);
+  nextTick(() => detail.value?.scrollIntoView({ behavior: 'smooth', block: 'start' }));
+}
 function differenceMinutes(session) { return session?.latest?.arrival_at && session.initialArrival ? Math.round((Date.parse(session.latest.arrival_at) - Date.parse(session.initialArrival)) / 60_000) : 0; }
 function tripStatus(session) {
   const latest = session?.latest, next = latest?.continuation?.legs?.[0];
@@ -66,18 +71,18 @@ function feedNote(session) {
         <div class="journey-tabs" role="group" aria-label="경로 정렬"><button v-for="(label, key) in labels" :key="key" type="button" :aria-pressed="category === key" @click="emit('select-category', key)">{{ label }}</button></div>
         <p v-if="tabNote" class="tab-note">{{ tabNote }}</p>
         <div v-if="routes.length" class="journey-options">
-          <button v-for="(trip, index) in routes" :key="trip.route_key" type="button" class="journey-option" :class="{ selected: selectedKey === trip.route_key }" :aria-pressed="selectedKey === trip.route_key" @click="emit('select-trip', trip.route_key)">
+          <button v-for="(trip, index) in routes" :key="trip.route_key" type="button" class="journey-option" :class="{ selected: selectedKey === trip.route_key }" :aria-pressed="selectedKey === trip.route_key" @click="chooseTrip(trip.route_key)">
             <div class="option-top"><b>{{ index === 0 ? labels[category] : `대안 ${index + 1}` }}</b><span class="evidence" :class="{ 'is-live': trip.live_legs }">{{ trip.live_legs ? `실시간 보정 ${trip.live_legs}/${trip.legs.length}구간` : trip.historical_legs ? '과거 지연 반영' : '실제 시간표 기준' }}</span></div>
-            <div class="option-times"><!-- 항상 출발 → 도착 순서. 탭의 핵심 시각(늦은 출발 탭은 출발, 나머지는 도착)만 크게 --><div><small>승강장 출발</small><component :is="late ? 'strong' : 'b'">{{ time(trip.board_at) }}</component></div><span class="option-arrow" aria-hidden="true">→</span><div><small>예상 도착</small><component :is="late ? 'b' : 'strong'">{{ arrival(trip.arrive_at) }}</component></div><span class="option-duration">{{ trip.duration_minutes }}분<small>환승 {{ trip.transfers }}회</small></span></div>
+            <div class="option-times"><!-- 항상 출발 → 도착 순서. 탭의 핵심 시각(늦은 출발 탭은 출발, 나머지는 도착)만 크게 --><div><small>출발</small><component :is="late ? 'strong' : 'b'">{{ time(trip.board_at) }}</component></div><span class="option-arrow" aria-hidden="true">→</span><div><small>예상 도착</small><component :is="late ? 'b' : 'strong'">{{ arrival(trip.arrive_at) }}</component></div><span class="option-duration">{{ trip.duration_minutes }}분<small>환승 {{ trip.transfers }}회</small></span></div>
             <div class="option-lines"><template v-for="(leg, legIndex) in trip.legs" :key="legIndex"><span v-if="legIndex">→</span><b class="line-dot" :style="{ background: lineColor(leg.line_id), color: lineText(leg.line_id) }">{{ lineBadge(leg.line_id) }}</b><em v-if="leg.express">급행</em></template><span v-if="trip.slack_minutes != null" class="deadline-status" :class="{ 'is-late': trip.slack_minutes < 0 }">{{ trip.slack_minutes >= 0 ? `${trip.slack_minutes}분 일찍 도착` : `목표보다 ${-trip.slack_minutes}분 늦음` }}</span></div>
           </button>
         </div>
         <div v-else class="empty-state"><span>◷</span><div><h3>{{ result.status === 'no_data' ? '계산 가능한 실제 운행이 없습니다.' : '이 조건으로 이용 가능한 경로가 없습니다.' }}</h3><p>목표 시각·환승 조건을 바꾸거나 다른 정렬을 확인해 주세요.</p></div></div>
-        <div v-if="selectedKey && routes.some((item) => item.route_key === selectedKey)" id="journey-detail" class="itinerary">
-          <div class="itinerary-heading"><h3>{{ originName }}<span>→</span>{{ destinationName }}</h3><span>{{ date(selectedTrip?.board_at) }} · {{ selectedTrip?.duration_minutes }}분 · 승강장 기준</span></div>
+        <div v-if="selectedKey && routes.some((item) => item.route_key === selectedKey)" ref="detail" id="journey-detail" class="itinerary">
+          <div class="itinerary-heading"><h3>{{ originName }}<span>→</span>{{ destinationName }}</h3><span>{{ date(selectedTrip?.board_at) }} · {{ selectedTrip?.duration_minutes }}분</span></div>
           <template v-for="(leg, index) in selectedTrip?.legs || []" :key="`${leg.trip_id}-${index}`">
-            <div v-if="selectedTrip.transfer_details[index - 1]" class="transfer-event"><span>↳</span><div><b>{{ stationName(selectedTrip.transfer_details[index - 1].station) }} 환승 · 총 {{ Math.ceil(selectedTrip.transfer_details[index - 1].total_seconds / 60) }}분 확보</b><p>이동 {{ Math.ceil(selectedTrip.transfer_details[index - 1].walk_seconds / 60) }}분 + 추가 여유 {{ selectedTrip.transfer_details[index - 1].extra_seconds / 60 }}분 + 승차 여유 {{ selectedTrip.transfer_details[index - 1].boarding_seconds }}초 · 이후 대기 {{ Math.max(0, Math.floor(selectedTrip.transfer_details[index - 1].wait_seconds / 60)) }}분</p><small>{{ transferBasis(selectedTrip.transfer_details[index - 1].basis) }} <a v-if="selectedTrip.transfer_details[index - 1].source" :href="selectedTrip.transfer_details[index - 1].source" target="_blank" rel="noopener">출처 ↗</a></small></div></div>
-            <article class="ride-event" :style="{ '--ride-color': lineColor(leg.line_id) }"><div class="ride-time">{{ time(leg.board_at) }}<span>{{ arrival(leg.arrive_at) }}</span></div><div class="ride-content"><div><b class="line-dot" :style="{ background: lineColor(leg.line_id), color: lineText(leg.line_id) }">{{ lineBadge(leg.line_id) }}</b><strong>{{ lineName(leg.line_id) }}</strong><span class="train-type">{{ leg.express ? '급행' : '일반' }} · {{ leg.train_no }}</span></div><h4>{{ stationName(leg.origin) }} → {{ stationName(leg.destination) }}</h4><p>{{ leg.direction_label }} · {{ leg.stop_stations.length - 1 }}개 정차 구간</p><small class="ride-source">{{ ['historical_average', 'historical_projection'].includes(leg.basis) ? '과거 동일 예정 시각(HH:MM) 지연 반영' : leg.basis === 'timetable' ? '실제 운행 시간표' : `실시간 ETA에서 후속 구간 추정 · 시간표 대비 ${leg.delay_seconds >= 0 ? '+' : ''}${Math.round(leg.delay_seconds / 60 * 10) / 10}분` }}</small><details><summary>시간표·예측 근거</summary><p>계획 {{ time(leg.scheduled_board_at) }} 출발 / {{ arrival(leg.scheduled_arrive_at) }} 도착<br><span v-if="leg.observed_at">실시간 정보 시각 {{ time(leg.observed_at) }}<br></span><a :href="leg.source" target="_blank" rel="noopener">공식 시간표 출처 ↗</a></p></details></div></article>
+            <div v-if="selectedTrip.transfer_details[index - 1]" class="transfer-event"><span>↳</span><div><b>{{ stationName(selectedTrip.transfer_details[index - 1].station) }} 환승 · {{ Math.ceil(selectedTrip.transfer_details[index - 1].total_seconds / 60) }}분 소요</b><p>걷기 {{ Math.ceil(selectedTrip.transfer_details[index - 1].walk_seconds / 60) }}분 · 여유 {{ Math.ceil((selectedTrip.transfer_details[index - 1].extra_seconds + selectedTrip.transfer_details[index - 1].boarding_seconds) / 60) }}분 · 대기 {{ Math.max(0, Math.floor(selectedTrip.transfer_details[index - 1].wait_seconds / 60)) }}분</p></div></div>
+            <article class="ride-event" :style="{ '--ride-color': lineColor(leg.line_id) }"><div class="ride-time">{{ time(leg.board_at) }}<span>{{ arrival(leg.arrive_at) }}</span></div><div class="ride-content"><div><b class="line-dot" :style="{ background: lineColor(leg.line_id), color: lineText(leg.line_id) }">{{ lineBadge(leg.line_id) }}</b><strong>{{ lineName(leg.line_id) }}</strong><span class="train-type">{{ leg.express ? '급행' : '일반' }} · {{ leg.train_no }}</span></div><h4>{{ stationName(leg.origin) }} → {{ stationName(leg.destination) }}</h4><p>{{ leg.direction_label }} · {{ leg.stop_stations.length - 1 }}개 정차 구간</p></div></article>
           </template>
           <p class="itinerary-foot">{{ selectedTrip?.skip_trains ? `각 탑승에서 앞의 ${selectedTrip.skip_trains}대를 보내는 가정을 적용했습니다. ` : '' }}열차 출도착은 예측이며 운행 상황에 따라 달라집니다. 실제 탑승 여부는 현장에서 확인해 주세요.</p>
           <div id="trip-tracker">
