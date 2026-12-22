@@ -1,4 +1,5 @@
 <script setup>
+import AppIcon from './components/AppIcon.vue';
 import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from 'vue';
 import { isWeekendService, serviceTime, WEEKEND_MESSAGE } from './serviceDay.js';
 import { FAVORITES_KEY, favoriteKey, loadFavorites, saveFavorites, upsertFavorite, removeFavorite, nextServiceDeadline } from './favorites.js';
@@ -472,7 +473,7 @@ onUnmounted(() => {
         @update:skip-trains="state.skipTrains = $event; invalidate()" @update:transfer-overrides="state.transferOverrides = $event; invalidate()"
         :favorites="favoriteItems" @save-favorite="saveFavorite" @apply-favorite="applyFavorite" @remove-favorite="deleteFavorite"
         @set-deadline="setDeadlineAfter" @update:time-mode="setTimeMode" @search="search" @toast="notify" />
-      <button v-if="state.result && !state.resultsOpen" type="button" class="reopen-results" @click="state.resultsOpen = true">검색 결과 다시 보기 <span aria-hidden="true">›</span></button>
+      <button v-if="state.result && !state.resultsOpen" type="button" class="reopen-results" @click="state.resultsOpen = true">검색 결과 다시 보기 <AppIcon name="chevron-right" /></button>
       <div v-if="isDesktop" class="page-extras in-panel">
         <CollectorPanel :data="state.collectorData" :status="state.collectorStatus" :error="state.collectorError" :network="state.network" />
         <SiteFooter @open-about="aboutDialog?.open()" />

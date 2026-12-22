@@ -1,4 +1,5 @@
 <script setup>
+import AppIcon from './AppIcon.vue';
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
 
 const props = defineProps({
@@ -123,12 +124,12 @@ function legDelay(leg) {
 
 <template>
   <section class="results-section" aria-labelledby="result-title">
-    <div class="results-heading"><div><h2 id="result-title" tabindex="-1">검색 결과</h2></div><button type="button" class="results-close" aria-label="검색 결과 닫기" @click="emit('close')">×</button><span id="result-meta">{{ result ? `${time(result.as_of)} 기준 · 15초마다 새 정보 확인` : '출발 · 도착 · 환승 정보' }}</span></div>
-    <div id="live-status" class="live-status"><i :class="{ 'is-muted': !result?.live?.used_anchors }"></i><span>{{ result ? (result.live.used_anchors ? '실시간 도착정보 반영' : result.routes?.fastest?.some(trip => trip.historical_legs) ? '시간표·과거 지연 반영' : '실제 시간표 기준') + (result.live.collected_at ? ` · ${time(result.live.collected_at)} 수신` : '') : '실제 시간표와 현재 도착정보를 확인합니다.' }}<small v-if="liveNote" class="live-note">{{ liveNote }}</small></span><button v-if="result" type="button" @click="emit('refresh')">지금 갱신 ↻</button></div>
+    <div class="results-heading"><div><h2 id="result-title" tabindex="-1">검색 결과</h2></div><button type="button" class="results-close" aria-label="검색 결과 닫기" @click="emit('close')"><AppIcon name="close" :size="22" /></button><span id="result-meta">{{ result ? `${time(result.as_of)} 기준 · 15초마다 새 정보 확인` : '출발 · 도착 · 환승 정보' }}</span></div>
+    <div id="live-status" class="live-status"><i :class="{ 'is-muted': !result?.live?.used_anchors }"></i><span>{{ result ? (result.live.used_anchors ? '실시간 도착정보 반영' : result.routes?.fastest?.some(trip => trip.historical_legs) ? '시간표·과거 지연 반영' : '실제 시간표 기준') + (result.live.collected_at ? ` · ${time(result.live.collected_at)} 수신` : '') : '실제 시간표와 현재 도착정보를 확인합니다.' }}<small v-if="liveNote" class="live-note">{{ liveNote }}</small></span><button v-if="result" type="button" @click="emit('refresh')">지금 갱신 <AppIcon name="refresh" :size="15" /></button></div>
     <p id="update-note" class="update-note" aria-live="polite">{{ updateNote }}</p>
     <div id="results" :aria-busy="busy">
       <div v-if="busy && !result" class="search-progress"><span class="spinner"></span><div><b>경로 검색 중</b><p>열차 시간표와 환승 가능 여부를 확인하고 있습니다.</p></div></div>
-      <div v-else-if="!result" class="empty-state"><span aria-hidden="true">◷</span><div><h3>경로를 검색해 주세요</h3><p>출발역·도착역과 시각을 설정하면 검색 결과가 표시됩니다.</p></div></div>
+      <div v-else-if="!result" class="empty-state"><span aria-hidden="true"><AppIcon name="route" :size="26" /></span><div><h3>경로를 검색해 주세요</h3><p>출발역·도착역과 시각을 설정하면 검색 결과가 표시됩니다.</p></div></div>
       <template v-else>
         <div v-if="notices.length" class="calculation-notice" role="note"><p v-for="warning in notices" :key="warning">{{ warning }}</p></div>
         <p v-if="result.status === 'unreachable'" class="form-error">목표 시각에 도착하는 열차 조합을 찾지 못해 '가장 빨리 도착' 경로를 보여드려요.</p>
@@ -141,14 +142,14 @@ function legDelay(leg) {
             <div class="option-lines"><template v-for="(leg, legIndex) in mergedLegs(trip).legs" :key="legIndex"><span v-if="legIndex">→</span><b class="line-dot" :style="{ background: lineColor(leg.line_id), color: lineText(leg.line_id) }">{{ lineBadge(leg.line_id) }}</b><em v-if="leg.express">급행</em></template><span v-if="trip.slack_minutes != null" class="deadline-status" :class="{ 'is-late': trip.slack_minutes < 0 }">{{ trip.slack_minutes >= 0 ? `${trip.slack_minutes}분 일찍 도착` : `목표보다 ${-trip.slack_minutes}분 늦음` }}</span></div>
           </button>
         </div>
-        <div v-else class="empty-state"><span>◷</span><div><h3>{{ result.status === 'no_data' ? '계산 가능한 실제 운행이 없습니다.' : '이 조건으로 이용 가능한 경로가 없습니다.' }}</h3><p>목표 시각·환승 조건을 바꾸거나 다른 정렬을 확인해 주세요.</p></div></div>
+        <div v-else class="empty-state"><span aria-hidden="true"><AppIcon name="info" :size="26" /></span><div><h3>{{ result.status === 'no_data' ? '계산 가능한 실제 운행이 없습니다.' : '이 조건으로 이용 가능한 경로가 없습니다.' }}</h3><p>목표 시각·환승 조건을 바꾸거나 다른 정렬을 확인해 주세요.</p></div></div>
         <div v-if="selectedKey && routes.some((item) => item.route_key === selectedKey)" ref="detail" id="journey-detail" class="itinerary">
           <div class="itinerary-heading"><h3>{{ originName }}<span>→</span>{{ destinationName }}</h3><span>{{ date(selectedTrip?.board_at) }} · {{ selectedTrip?.duration_minutes }}분</span></div>
           <!-- 이전차·다음차: 실제로 탄 열차가 추천 열차의 앞·뒤일 수 있어 같은 길로 열차만 바꿔 본다 -->
           <div class="train-shift" :aria-busy="shiftBusy">
-            <button type="button" :disabled="shiftBusy" @click="emit('shift', 'prev')">‹ 이전차</button>
+            <button type="button" :disabled="shiftBusy" @click="emit('shift', 'prev')"><AppIcon name="chevron-left" :size="16" />이전차</button>
             <div><b>{{ shiftLabel }}</b><span>{{ time(selectedTrip?.board_at) }} 출발 → {{ arrival(selectedTrip?.arrive_at) }} 도착<template v-if="selectedTrip?.slack_minutes != null"> · {{ selectedTrip.slack_minutes >= 0 ? `${selectedTrip.slack_minutes}분 일찍` : `${-selectedTrip.slack_minutes}분 늦음` }}</template></span></div>
-            <button type="button" :disabled="shiftBusy" @click="emit('shift', 'next')">다음차 ›</button>
+            <button type="button" :disabled="shiftBusy" @click="emit('shift', 'next')">다음차<AppIcon name="chevron-right" :size="16" /></button>
           </div>
           <p v-if="shift?.departed" class="shift-note">이 열차는 이미 출발했을 수 있어요.</p>
           <p v-if="shiftError" class="shift-note">{{ shiftError }}</p>
@@ -160,9 +161,9 @@ function legDelay(leg) {
           </div>
           <p v-if="track && !track.trip && track.reason" class="shift-note">{{ track.reason }}</p>
           <template v-for="(leg, index) in shownTrip.legs" :key="`${leg.trip_id}-${index}`">
-            <div v-if="shownTrip.transfers[index - 1]" class="transfer-event"><span>↳</span><div><b>{{ stationName(shownTrip.transfers[index - 1].station) }} 환승 · {{ Math.ceil(shownTrip.transfers[index - 1].total_seconds / 60) }}분 소요</b><p>걷기 {{ Math.ceil(shownTrip.transfers[index - 1].walk_seconds / 60) }}분 · 여유 {{ Math.ceil((shownTrip.transfers[index - 1].extra_seconds + shownTrip.transfers[index - 1].boarding_seconds) / 60) }}분 · 대기 {{ Math.max(0, Math.floor(shownTrip.transfers[index - 1].wait_seconds / 60)) }}분</p>
+            <div v-if="shownTrip.transfers[index - 1]" class="transfer-event"><span class="transfer-mark" aria-hidden="true"><AppIcon name="turn" :size="22" /></span><div><b>{{ stationName(shownTrip.transfers[index - 1].station) }} 환승 · {{ Math.ceil(shownTrip.transfers[index - 1].total_seconds / 60) }}분 소요</b><p>걷기 {{ Math.ceil(shownTrip.transfers[index - 1].walk_seconds / 60) }}분 · 여유 {{ Math.ceil((shownTrip.transfers[index - 1].extra_seconds + shownTrip.transfers[index - 1].boarding_seconds) / 60) }}분 · 대기 {{ Math.max(0, Math.floor(shownTrip.transfers[index - 1].wait_seconds / 60)) }}분</p>
               <template v-if="transferAt(leg.index)">
-                <p v-if="transferAt(leg.index).missed" class="transfer-missed">⚠ 지연 때문에 예정 열차를 놓칠 수 있어요. 탈 수 있는 열차로 다시 계산했어요.</p>
+                <p v-if="transferAt(leg.index).missed" class="transfer-missed"><AppIcon name="warning" :size="16" /> 지연 때문에 예정 열차를 놓칠 수 있어요. 탈 수 있는 열차로 다시 계산했어요.</p>
                 <!-- 실제로 탄 열차를 누르면 그 열차로 뒤 구간·도착을 다시 계산한다 -->
                 <div class="transfer-options" role="group" :aria-label="`${stationName(transferAt(leg.index).station)}에서 탈 열차`">
                   <button v-for="option in transferAt(leg.index).options" :key="option.trip_id" type="button" :aria-pressed="pressed(leg.index, option)" :disabled="!!waitingAt(leg.index)" @click="emit('pick-transfer', leg.index, option.trip_id)">
@@ -171,7 +172,7 @@ function legDelay(leg) {
                 </div>
                 <p v-if="waitingAt(leg.index)" class="transfer-waiting" aria-live="polite">{{ waitingAt(leg.index).detour ? '다른 길로 바꾸는 중…' : '그 열차로 다시 계산 중…' }}</p>
                 <button v-if="detourAt(leg.index) && !waitingAt(leg.index)" type="button" class="transfer-detour" @click="emit('take-detour', detourAt(leg.index))">
-                  다른 길이 {{ detourAt(leg.index).saved_minutes }}분 빨라요 · {{ detourAt(leg.index).lines.map(lineName).join(' → ') }} ({{ arrival(detourAt(leg.index).arrive_at) }} 도착) ›
+                  다른 길이 {{ detourAt(leg.index).saved_minutes }}분 빨라요 · {{ detourAt(leg.index).lines.map(lineName).join(' → ') }} ({{ arrival(detourAt(leg.index).arrive_at) }} 도착) <AppIcon name="chevron-right" :size="16" />
                 </button>
               </template></div></div>
             <article class="ride-event" :style="{ '--ride-color': lineColor(leg.line_id) }"><div class="ride-time">{{ time(leg.board_at) }}<span>{{ arrival(leg.arrive_at) }}</span></div><div class="ride-content"><div><b class="line-dot" :style="{ background: lineColor(leg.line_id), color: lineText(leg.line_id) }">{{ lineBadge(leg.line_id) }}</b><strong>{{ lineName(leg.line_id) }}</strong><span class="train-type">{{ leg.express ? '급행' : '일반' }}<template v-if="leg.live_train_no"> · {{ leg.live_train_no }}</template></span></div><h4>{{ stationName(leg.origin) }} → {{ stationName(leg.destination) }}</h4><p>{{ leg.direction_label }}</p><p v-if="legDelay(leg)" class="leg-delay">{{ legDelay(leg) }}</p><p v-if="upcomingFor(leg)" class="upcoming-trains">곧 오는 열차: <template v-for="(train, n) in upcomingFor(leg)" :key="train.key"><span v-if="n"> · </span><b>{{ train.minutes ? `${train.minutes}분 후` : '곧 도착' }}</b> ({{ train.destination }}행)</template></p><details class="stop-list"><summary>{{ leg.stop_stations.length - 1 }}개 역 이동 · 정차역 보기</summary><ol><li v-for="(station, n) in leg.stop_stations" :key="`${station}-${n}`"><span>{{ leg.stop_times ? (n ? arrival(leg.stop_times[n]) : time(leg.stop_times[n])) : '' }}</span>{{ stationName(station) }}</li></ol></details></div></article>

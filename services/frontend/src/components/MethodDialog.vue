@@ -1,4 +1,5 @@
 <script setup>
+import AppIcon from './AppIcon.vue';
 import { ref } from 'vue';
 
 const dialog = ref(null);
@@ -9,9 +10,8 @@ defineExpose({ open, close });
 
 <template>
   <dialog ref="dialog" id="about-dialog">
-    <button type="button" class="dialog-close" aria-label="계산 기준 닫기" @click="close">×</button>
-    <p class="eyebrow">계산 기준</p>
-    <h2>경로 계산과 데이터</h2>
+    <button type="button" class="dialog-close" aria-label="계산 기준 닫기" @click="close"><AppIcon name="close" :size="22" /></button>
+        <h2>경로 계산과 데이터</h2>
     <p>공식 평일 시간표로 경로를 찾고, 수집한 실제 열차 위치로 지연을 더해 다시 계산합니다.</p>
     <dl>
       <dt>네 가지 결과</dt>

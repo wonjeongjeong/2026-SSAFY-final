@@ -10,7 +10,7 @@ const trainType = (train) => ({ '0': '일반', '1': '급행', '7': '특급' })[t
 
 <template>
   <details class="collector-card">
-    <summary class="collector-heading"><div><p class="eyebrow">운행 데이터</p><h2 id="collector-title">최근 수집 내역</h2></div><span id="collector-status">{{ status }}</span></summary>
+    <summary class="collector-heading"><div><h2 id="collector-title">최근 수집 내역</h2></div><span id="collector-status">{{ status }}</span></summary>
     <p class="collector-note">수집기가 평일 출퇴근 시간(06:30–09:30, 17:30–20:30)에 15초마다 받은 열차 위치입니다. 경로 계산의 실시간 지연은 이 위치에서 나옵니다.</p>
     <p v-if="error" class="collector-note">{{ error }}</p>
     <div v-if="data?.available" id="collector-lines"><div class="collection-table"><table><thead><tr><th>노선</th><th>어제 퇴근<br><small>17:30–20:30</small></th><th>오늘 출근<br><small>06:30–09:30</small></th><th>최근 수집 / 열차</th></tr></thead>

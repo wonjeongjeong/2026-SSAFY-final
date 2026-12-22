@@ -1,4 +1,5 @@
 <script setup>
+import AppIcon from './AppIcon.vue';
 import { computed, ref, watch } from 'vue';
 import { isWeekendService, serviceTime, WEEKEND_MESSAGE } from '../serviceDay.js';
 
@@ -116,11 +117,11 @@ function applyOverride() {
               @click="emit('apply-favorite', item.key)">
               <b>{{ item.originName }} <span aria-hidden="true">→</span> {{ item.destinationName }}</b>
               <small>{{ item.valid ? `${item.mode === 'depart' ? '출발' : '도착'} ${item.time}` : '역 정보 바뀜' }}</small></button>
-            <button type="button" class="favorite-remove" :aria-label="`${item.originName}에서 ${item.destinationName} 경로 지우기`" @click="emit('remove-favorite', item.key)">✕</button>
+            <button type="button" class="favorite-remove" :aria-label="`${item.originName}에서 ${item.destinationName} 경로 지우기`" @click="emit('remove-favorite', item.key)"><AppIcon name="close" :size="16" /></button>
           </li>
         </ul>
         <p v-else class="favorite-empty">자주 가는 구간을 저장하면 다음부터 한 번에 검색해요.</p>
-        <button type="button" class="favorite-save" :disabled="!origin || !destination" @click="emit('save-favorite')"><span aria-hidden="true">☆</span> 지금 경로 저장 <small>이 기기·브라우저에만 저장돼요</small></button>
+        <button type="button" class="favorite-save" :disabled="!origin || !destination" @click="emit('save-favorite')"><AppIcon name="star" :size="16" /> 지금 경로 저장 <small>이 기기·브라우저에만 저장돼요</small></button>
       </details>
       <form id="planner-form" @submit.prevent="emit('search', { scroll: true })">
         <div class="station-fields">
@@ -147,12 +148,12 @@ function applyOverride() {
             </div>
           </div>
           <button type="button" id="swap" class="swap-button" aria-label="출발역과 도착역 바꾸기"
-            @click="emit('update:origin', destination); emit('update:destination', origin)">⇅</button>
+            @click="emit('update:origin', destination); emit('update:destination', origin)"><AppIcon name="swap" :size="20" /></button>
         </div>
         <div class="time-mode" role="group" aria-label="시각 기준">
           <button v-for="mode in ['arrive', 'depart']" :key="mode" type="button" :class="{ active: timeMode === mode }" :aria-pressed="timeMode === mode"
             @click="emit('update:timeMode', mode)">{{ mode === 'arrive' ? '도착 시각 기준' : '출발 시각 기준' }}</button></div>
-        <label class="field-label" for="deadline"><span class="label-icon" aria-hidden="true">◷</span>{{ timeMode === 'depart' ? '출발 시각' : '도착할 시각' }}</label>
+        <label class="field-label" for="deadline"><span class="label-icon" aria-hidden="true"><AppIcon name="clock" :size="16" /></span>{{ timeMode === 'depart' ? '출발 시각' : '도착할 시각' }}</label>
         <!-- 출발 기준은 지난 시각도 허용(서버가 '지금 출발'로 계산)해서 min을 두지 않는다 -->
         <input id="deadline" type="datetime-local" class="date-input" required :value="deadline" :min="timeMode === 'depart' ? undefined : deadlineBound(0)" :max="deadlineBound(LIMIT_DAYS)"
           @focus="$forceUpdate()" @input="emit('update:deadline', $event.target.value)">
@@ -166,11 +167,11 @@ function applyOverride() {
         <p v-if="formError" id="form-error" class="form-error" role="alert">{{ formError }}</p>
         <button type="submit" class="search-button" id="search-button" :class="{ 'is-searching': searching }" :disabled="!network || searching || weekend" :aria-busy="searching">
           <template v-if="searching">경로를 찾는 중…<span class="button-spinner" aria-hidden="true"></span></template>
-          <template v-else>경로 검색 <span aria-hidden="true">→</span></template></button>
+          <template v-else>경로 검색 <span class="search-arrow" aria-hidden="true"><AppIcon name="arrow" :size="20" /></span></template></button>
       </form>
       <p class="form-footnote">승강장 기준입니다.<br>역까지 이동하는 시간은 별도로 고려해 주세요.</p>
     </section>
-    <details class="simulation-settings"><summary><span aria-hidden="true">＋</span> 환승 · 대기 설정</summary><div class="simulation-body">
+    <details class="simulation-settings"><summary><AppIcon name="plus" :size="16" /> 환승 · 대기 설정</summary><div class="simulation-body">
       <label class="setting-label" for="transfer-extra">환승 이동 후 추가 여유<select id="transfer-extra" :value="transferExtraMinutes" @change="emit('update:transferExtraMinutes', Number($event.target.value))"><option value="0">0분</option><option value="1">1분</option><option value="2">2분</option><option value="3">3분</option><option value="5">5분</option></select></label>
       <p>공식 최단 환승시간 또는 명시한 가정에 더합니다. 모든 탑승에 승차 여유 30초를 둡니다.</p>
       <label class="setting-label" for="skip-trains">혼잡으로 열차를 보내는 경우<select id="skip-trains" :value="skipTrains" @change="emit('update:skipTrains', Number($event.target.value))"><option value="0">바로 탑승 가정</option><option value="1">각 탑승에서 1대 보냄</option><option value="2">각 탑승에서 2대 보냄</option></select></label>
