@@ -48,6 +48,8 @@ class StationTimetableTests(unittest.TestCase):
             result=station_timetable(IDS['삼성'],now=DAY.replace(hour=8,minute=minute),runs=[train],feed=feed)
             return [(t['departure_at'][11:16],t['basis']) for g in result['groups'] for t in g['trains']]
         self.assertEqual(samseong(12),[('08:22','실시간')])   # 확인 14분 뒤: 이어 씀
+        result=station_timetable(IDS['삼성'],now=DAY.replace(hour=8,minute=12),runs=[train],feed=feed)
+        self.assertEqual(result['groups'][0]['trains'][0]['arrival_at'][11:16],'08:22')   # 'N분 뒤'는 도착 기준
         self.assertEqual(samseong(14),[('08:20','시간표')])   # 16분 뒤: 너무 오래돼 쓰지 않음
         feed['available']=False                               # 실시간이 끊기면 쓰지 않음
         self.assertEqual(samseong(12),[('08:20','시간표')])

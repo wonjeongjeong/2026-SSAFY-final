@@ -108,7 +108,16 @@ function openMenu(event) {
   menu.value = { id: target.dataset.station, above,
     x: Math.min(Math.max(box.left + box.width / 2 - frame.left, 100), frame.width - 100),
     y: above ? box.top - frame.top - 8 : box.bottom - frame.top + 8 };
-  nextTick(() => menuRef.value?.querySelector('button')?.focus({ preventScroll: true }));
+  nextTick(() => {
+    // 실제 메뉴 높이로 위치를 다시 잡는다: 지도 칸 안에 다 들어가게 (휴대폰처럼 지도가 낮으면 위로 띄운 메뉴 머리가 잘렸다)
+    const el = menuRef.value;
+    if (el && menu.value) {
+      const height = el.offsetHeight;
+      const top = menu.value.above ? menu.value.y - height : menu.value.y;
+      menu.value = { ...menu.value, above: false, y: Math.max(8, Math.min(top, frame.height - height - 8)) };
+    }
+    el?.querySelector('button')?.focus({ preventScroll: true });
+  });
 }
 function chooseMenu(action) {
   const id = menu.value?.id;

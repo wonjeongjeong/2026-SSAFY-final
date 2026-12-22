@@ -1,5 +1,5 @@
 <script setup>
-import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue';
+import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from 'vue';
 import { isWeekendService, serviceTime, WEEKEND_MESSAGE } from './serviceDay.js';
 import { FAVORITES_KEY, favoriteKey, loadFavorites, saveFavorites, upsertFavorite, removeFavorite, nextServiceDeadline } from './favorites.js';
 import SiteHeader from './components/SiteHeader.vue';
@@ -104,7 +104,7 @@ function saveFavorite() {
   const { list, dropped, replaced } = upsertFavorite(state.favorites,
     { origin: state.origin, destination: state.destination, mode: state.timeMode, time: state.deadline.slice(11, 16) });
   storeFavorites(list, replaced ? '저장된 경로의 시각을 바꿨어요.'
-    : dropped.length ? '저장했어요. 5개가 넘어 가장 오래 안 쓴 경로를 지웠어요.' : '자주 가는 경로에 저장했어요.');
+    : dropped.length ? '저장했어요. 5개가 넘어 가장 오래 안 쓴 경로를 지웠어요.' : '이 기기·브라우저에 저장했어요.');
 }
 // 누르면 출발·도착·기준·시각(다음 평일)을 채우고 바로 검색한다
 function applyFavorite(key) {
@@ -149,10 +149,21 @@ function swapStations() {
   state.destination = previous;
   invalidate();
 }
-// 휴대폰에서는 버튼을 누르자마자 결과 영역(계산 중 안내가 보이는 곳)으로 내려간다
-function scrollToResults() {
-  if (window.innerWidth < 781) resultsSection.value?.$el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+// 결과가 검색 조건 아래에 붙는 화면(1100px 이하: 휴대폰·태블릿·좁은 창)에서는 버튼을 누르자마자 결과 영역으로 내려간다
+// 결과 영역은 v-show라 숨겨져 있으면 스크롤할 수 없다: 먼저 열고 화면이 바뀐 뒤에 내려간다
+// 검색 버튼은 계산 중 잠기면서 초점을 잃는다: 초점을 '검색 결과' 제목으로 옮겨 키보드·화면 읽기 사용자도 결과로 이어진다
+async function scrollToResults() {
+  state.resultsOpen = true;
+  await nextTick();
+  const section = resultsSection.value?.$el;
+  if (!section) return;
+  if (!isDesktop.value) section.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  section.querySelector('#result-title')?.focus({ preventScroll: true });
 }
+// PC(1101px 이상)에서는 수집 내역·푸터를 왼쪽 패널 안에 둔다: 페이지 전체가 화면 높이에 맞아 스크롤이 패널 안에서만 생긴다
+const desktopQuery = window.matchMedia?.('(min-width: 1101px)');
+const isDesktop = ref(Boolean(desktopQuery?.matches));
+function onDesktopChange(event) { isDesktop.value = event.matches; }
 function resetShift() { shiftNumber += 1; state.shift = null; state.shiftBusy = false; state.shiftError = ''; }
 function chooseCategory(category) {
   if (category !== state.category) resetShift();
@@ -356,6 +367,7 @@ onMounted(async () => {
     } catch { /* ignore invalid saved routes */ }
     state.favorites = loadFavorites(window.localStorage);
     window.addEventListener('storage', onStorage);
+    desktopQuery?.addEventListener?.('change', onDesktopChange);
     await refreshCollector();
     // 처음 열 때는 역만 채우고 검색하지 않는다: 사용자가 '검색'을 누를 때 계산 (불필요한 서버 계산·검색 중 입력 변경 방지)
     refreshTimer = window.setInterval(() => {
@@ -373,6 +385,7 @@ onUnmounted(() => {
   window.clearInterval(refreshTimer); window.clearInterval(collectorTimer); window.clearTimeout(toastTimer);
   document.removeEventListener('visibilitychange', onVisibility);
   window.removeEventListener('storage', onStorage);
+  desktopQuery?.removeEventListener?.('change', onDesktopChange);
 });
 </script>
 
@@ -391,6 +404,10 @@ onUnmounted(() => {
         :favorites="favoriteItems" @save-favorite="saveFavorite" @apply-favorite="applyFavorite" @remove-favorite="deleteFavorite"
         @set-deadline="setDeadlineAfter" @update:time-mode="setTimeMode" @search="search" @toast="notify" />
       <button v-if="state.result && !state.resultsOpen" type="button" class="reopen-results" @click="state.resultsOpen = true">검색 결과 다시 보기 <span aria-hidden="true">›</span></button>
+      <div v-if="isDesktop" class="page-extras in-panel">
+        <CollectorPanel :data="state.collectorData" :status="state.collectorStatus" :error="state.collectorError" :network="state.network" />
+        <SiteFooter @open-about="aboutDialog?.open()" />
+      </div>
     </div>
     <div v-show="showResults" class="panel-results">
         <JourneyResults ref="resultsSection" :result="state.result" :routes="routes" :category="state.category" :selected-key="state.selectedKey" :time-mode="state.timeMode"
@@ -405,7 +422,7 @@ onUnmounted(() => {
     </div>
   </main>
   <!-- 운행 데이터·꼬리말은 PC에서 앱 화면 아래(스크롤하면 보임) -->
-  <div class="page-extras">
+  <div v-if="!isDesktop" class="page-extras">
     <CollectorPanel :data="state.collectorData" :status="state.collectorStatus" :error="state.collectorError" :network="state.network" />
     <SiteFooter @open-about="aboutDialog?.open()" />
   </div>

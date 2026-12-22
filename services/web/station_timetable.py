@@ -75,6 +75,7 @@ def station_timetable(station, now=None, runs=None, feed=None, minutes=WINDOW_MI
             key = (run['line'], str(run['direction']), STATIONS[run['stops'][i + 1]['station']]['name'])
             groups[key].append({
                 'departure_at': datetime.fromtimestamp(stop['departure'], KST).isoformat(),
+                'arrival_at': datetime.fromtimestamp(stop['arrival'], KST).isoformat(),   # 'N분 뒤'는 도착 기준 (카카오맵과 같게)
                 'scheduled_at': datetime.fromtimestamp(scheduled, KST).isoformat(),
                 'delay_minutes': round((stop['departure'] - scheduled) / 60),
                 'basis': BASIS_LABEL.get(stop.get('basis'), '시간표'), 'destination': run['destination'],

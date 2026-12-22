@@ -98,6 +98,22 @@ function applyOverride() {
   <aside class="sidebar" id="planner">
     <section class="planner-card">
       <div class="card-heading"><h2>검색 조건</h2></div>
+      <!-- 자주 가는 경로: 검색 조건 맨 위 칩. 누르면 조건을 채우고 바로 검색 (이 기기·브라우저에만 저장, App.vue · favorites.js) -->
+      <div class="favorites" role="group" aria-labelledby="favorites-title">
+        <div class="favorites-head"><h3 id="favorites-title">자주 가는 경로</h3>
+          <button type="button" class="favorite-save" :disabled="!origin || !destination" title="이 기기·브라우저에만 저장돼요" @click="emit('save-favorite')"><span aria-hidden="true">☆</span> 지금 경로 저장</button></div>
+        <ul v-if="favorites.length" class="favorite-chips">
+          <li v-for="item in favorites" :key="item.key" :class="{ 'is-broken': !item.valid }">
+            <button type="button" class="favorite-apply" :disabled="!item.valid || searching"
+              :aria-label="item.valid ? `${item.originName}에서 ${item.destinationName}, ${item.mode === 'depart' ? '출발' : '도착'} ${item.time} 검색` : `${item.originName}에서 ${item.destinationName}, 역 정보가 바뀌어 쓸 수 없음`"
+              @click="emit('apply-favorite', item.key)">
+              <b>{{ item.originName }} <span aria-hidden="true">→</span> {{ item.destinationName }}</b>
+              <small>{{ item.valid ? `${item.mode === 'depart' ? '출발' : '도착'} ${item.time}` : '역 정보 바뀜' }}</small></button>
+            <button type="button" class="favorite-remove" :aria-label="`${item.originName}에서 ${item.destinationName} 경로 지우기`" @click="emit('remove-favorite', item.key)">✕</button>
+          </li>
+        </ul>
+        <p v-else class="favorite-empty">자주 가는 구간을 저장하면 다음부터 한 번에 검색해요. 이 기기·브라우저에만 저장돼요.</p>
+      </div>
       <form id="planner-form" @submit.prevent="emit('search', { scroll: true })">
         <div class="station-fields">
           <div class="station-rail"><i></i><span></span><i></i></div>
@@ -144,7 +160,7 @@ function applyOverride() {
           <template v-if="searching">경로를 찾는 중…<span class="button-spinner" aria-hidden="true"></span></template>
           <template v-else>경로 검색 <span aria-hidden="true">→</span></template></button>
       </form>
-      <p class="form-footnote">승강장 기준입니다. 역까지 이동하는 시간은 별도로 고려해 주세요.</p>
+      <p class="form-footnote">승강장 기준입니다.<br>역까지 이동하는 시간은 별도로 고려해 주세요.</p>
     </section>
     <details class="simulation-settings"><summary><span aria-hidden="true">＋</span> 환승 · 대기 설정</summary><div class="simulation-body">
       <label class="setting-label" for="transfer-extra">환승 이동 후 추가 여유<select id="transfer-extra" :value="transferExtraMinutes" @change="emit('update:transferExtraMinutes', Number($event.target.value))"><option value="0">0분</option><option value="1">1분</option><option value="2">2분</option><option value="3">3분</option><option value="5">5분</option></select></label>
@@ -161,23 +177,6 @@ function applyOverride() {
         <p id="override-summary">{{ overrideSummary }}</p>
       </div></details>
     </div></details>
-    <!-- 자주 가는 경로: 이 기기·브라우저에만 저장 (App.vue · favorites.js) -->
-    <section class="favorites-card" aria-labelledby="favorites-title">
-      <div class="favorites-head"><h3 id="favorites-title">자주 가는 경로</h3>
-        <button type="button" class="favorite-save" :disabled="!origin || !destination" @click="emit('save-favorite')"><span aria-hidden="true">☆</span> 지금 경로 저장</button></div>
-      <ul v-if="favorites.length" class="favorite-list">
-        <li v-for="item in favorites" :key="item.key" :class="{ 'is-broken': !item.valid }">
-          <button type="button" class="favorite-apply" :disabled="!item.valid || searching"
-            :aria-label="item.valid ? `${item.originName}에서 ${item.destinationName}, ${item.mode === 'depart' ? '출발' : '도착'} ${item.time} 검색` : `${item.originName}에서 ${item.destinationName}, 역 정보가 바뀌어 쓸 수 없음`"
-            @click="emit('apply-favorite', item.key)">
-            <b>{{ item.originName }} <span aria-hidden="true">→</span> {{ item.destinationName }}</b>
-            <small>{{ item.valid ? `${item.mode === 'depart' ? '출발' : '도착'} ${item.time}` : '역 정보가 바뀌었어요' }}</small></button>
-          <button type="button" class="favorite-remove" :aria-label="`${item.originName}에서 ${item.destinationName} 경로 지우기`" @click="emit('remove-favorite', item.key)">✕</button>
-        </li>
-      </ul>
-      <p v-else class="favorite-empty">자주 가는 구간을 저장해 두면 한 번에 검색할 수 있어요.</p>
-      <p class="favorite-note">이 기기·브라우저에만 저장돼요.</p>
-    </section>
     <datalist id="station-names"><option v-for="item in network?.stations || []" :key="item.id" :value="item.name" /></datalist>
     <datalist id="line-names"><option v-for="item in network?.lines || []" :key="item.id" :value="item.name" /></datalist>
   </aside>
