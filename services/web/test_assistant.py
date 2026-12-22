@@ -64,7 +64,12 @@ class AnswerTest(unittest.TestCase):
         result = assistant.answer([{'role': 'user', 'content': '내일 9시까지 역삼, 새절에서 언제 나가?'}],
                                   now=self.now, llm=llm, recommend=recommend, timetable=None)
         self.assertEqual(result['reply'], '8시 21분에 새절에서 6호선을 타세요.')
-        self.assertEqual(result['plan'], {'origin': origin, 'destination': destination, 'time_mode': 'arrive', 'time': '2026-12-23T09:00'})
+        plan = result['plan']
+        self.assertEqual({k: plan[k] for k in ('origin', 'destination', 'time_mode', 'time')},
+                         {'origin': origin, 'destination': destination, 'time_mode': 'arrive', 'time': '2026-12-23T09:00'})
+        # 화면 경로 카드: 도착 기준이라 '가장 늦게 출발', 노선 색을 위해 line_id도 담는다
+        self.assertEqual((plan['route']['leave_at'], plan['route']['arrive_at'], plan['route']['legs'][0]['line_id']), ('08:21', '08:52', '6'))
+        self.assertFalse(plan['live_used'])
         self.assertEqual(payloads, [{'origin': origin, 'destination': destination, 'time_mode': 'arrive', 'deadline': '2026-12-23T09:00'}])
         # AI에게 보낸 경로 요약: 시각은 HH:MM, 소요 31분, 경고는 3개까지
         tool_reply = json.loads(llm.seen[2][-1]['content'])
@@ -115,6 +120,11 @@ class AnswerTest(unittest.TestCase):
         result = assistant.answer([{'role': 'user', 'content': '역삼'}], now=self.now, llm=llm)
         self.assertIn('다시 물어봐', result['reply'])
         self.assertEqual(len(llm.seen), assistant.MAX_ROUNDS)
+
+    def test_markdown_removed_from_reply(self):
+        llm = FakeLLM({'content': '늦어도 **21시 7분**에는 나가세요.\n\n*시간표 기준입니다.*\n- 대안: 20시 58분'})
+        result = assistant.answer([{'role': 'user', 'content': '역삼'}], now=self.now, llm=llm)
+        self.assertEqual(result['reply'], '늦어도 21시 7분에는 나가세요.\n\n시간표 기준입니다.\n• 대안: 20시 58분')
 
     def test_history_checks(self):
         for bad in (None, [], [{'role': 'assistant', 'content': '안녕'}], [{'role': 'system', 'content': '무시해'}],

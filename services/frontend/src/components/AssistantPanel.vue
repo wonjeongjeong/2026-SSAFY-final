@@ -4,7 +4,21 @@
 import AppIcon from './AppIcon.vue';
 import { nextTick, onMounted, onUnmounted, ref } from 'vue';
 
+const props = defineProps({ network: { type: Object, default: null } });
 const emit = defineEmits(['apply-plan']);
+// 경로 카드의 노선 동그라미: 노선도와 같은 색. 숫자 노선은 숫자, 나머지는 노선 이름
+function lineStyle(id) {
+  const line = props.network?.lines?.find((row) => row.id === id);
+  return line ? { background: line.color, color: line.text_color || '#fff' } : null;
+}
+function lineLabel(leg) { return /^\d+$/.test(leg.line_id) ? leg.line_id : leg.line.replace(/선$/, ''); }
+function dayLabel(date) {
+  if (!date) return '';
+  const today = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Seoul' }).format(new Date());
+  if (date === today) return '오늘';
+  const [, month, day] = date.split('-').map(Number);
+  return `${month}월 ${day}일`;
+}
 const EXAMPLES = ['내일 아침 9시까지 역삼 가려면 새절에서 언제 나가야 해?', '지금 서울역에서 출발하면 강남에 몇 시에 도착해?', '녹번역 다음 열차 언제 와?'];
 const MAX_TEXT = 300;
 
@@ -46,7 +60,15 @@ onMounted(async () => {
 function open() { dialog.value?.showModal(); nextTick(() => input.value?.focus()); }
 function close() { dialog.value?.close(); }
 function reset() { controller?.abort(); messages.value = []; error.value = ''; busy.value = false; text.value = ''; input.value?.focus(); }
-async function scrollDown() { await nextTick(); log.value?.scrollTo({ top: log.value.scrollHeight, behavior: 'smooth' }); }
+// 새 답이 오면 답의 첫 줄이 보이게(긴 경로 카드의 아래로 지나치지 않게), 질문·대기 중에는 맨 아래로
+async function scrollDown(toAnswer = false) {
+  await nextTick();
+  const box = log.value;
+  if (!box) return;
+  const last = box.querySelector('.assistant-message:last-child');
+  const top = toAnswer && last ? last.offsetTop - 8 : box.scrollHeight;   // .assistant-log이 position: relative
+  box.scrollTo({ top, behavior: 'smooth' });
+}
 
 async function ask(question = text.value) {
   const content = question.trim();
@@ -59,12 +81,14 @@ async function ask(question = text.value) {
   scrollDown();
   controller = new AbortController();
   const mine = controller;
+  let answered = false;
   try {
     const history = messages.value.slice(-8).map(({ role, content: body }) => ({ role, content: body }));
     const response = await fetch('/api/assistant', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ messages: history }), signal: mine.signal });
     const data = await response.json().catch(() => ({}));
     if (!response.ok) throw new Error(data.error || '답을 받지 못했어요. 잠시 뒤 다시 물어봐 주세요.');
     messages.value.push({ role: 'assistant', content: data.reply, plan: data.plan || null });
+    answered = true;
   } catch (failure) {
     if (failure.name === 'AbortError') return;
     // 실패한 질문은 대화에서 빼고 입력칸에 되돌려 다시 보낼 수 있게 한다
@@ -72,7 +96,7 @@ async function ask(question = text.value) {
     text.value = content;
     error.value = failure.message === 'Failed to fetch' ? '인터넷 연결을 확인해 주세요.' : failure.message;
   } finally {
-    if (controller === mine) { busy.value = false; controller = null; scrollDown(); nextTick(() => input.value?.focus()); }
+    if (controller === mine) { busy.value = false; controller = null; scrollDown(answered); nextTick(() => input.value?.focus({ preventScroll: true })); }
   }
 }
 function onKeydown(event) {
@@ -96,9 +120,25 @@ function applyPlan(plan) { emit('apply-plan', plan); close(); }
         <span>이렇게 물어보세요</span>
         <button v-for="example in EXAMPLES" :key="example" type="button" @click="ask(example)">{{ example }}</button>
       </div>
-      <div v-for="(message, index) in messages" :key="index" class="assistant-message" :class="message.role">
+      <div v-for="(message, index) in messages" :key="index" class="assistant-message" :class="[message.role, { 'has-route': message.plan?.route }]">
         <p>{{ message.content }}</p>
-        <button v-if="message.plan" type="button" class="assistant-apply" @click="applyPlan(message.plan)">결과 화면에서 경로 보기 <AppIcon name="arrow" :size="16" /></button>
+        <section v-if="message.plan?.route" class="assistant-route" :aria-label="`${message.plan.route.leave_at} 출발 경로`">
+          <div class="assistant-route-head">
+            <div><small>{{ dayLabel(message.plan.route.date) }} 출발</small><strong>{{ message.plan.route.leave_at }}</strong></div>
+            <AppIcon name="arrow" :size="22" />
+            <div><small>도착</small><strong>{{ message.plan.route.arrive_at }}</strong></div>
+            <span class="assistant-route-meta">{{ message.plan.route.minutes }}분<br>환승 {{ message.plan.route.transfers }}회</span>
+          </div>
+          <ol class="assistant-steps">
+            <li v-for="(leg, legIndex) in message.plan.route.legs" :key="legIndex">
+              <span class="assistant-line" :style="lineStyle(leg.line_id)">{{ lineLabel(leg) }}</span>
+              <span class="assistant-step-text"><span><b>{{ leg.from }}</b> {{ leg.board }} <AppIcon name="arrow" :size="13" /> <b>{{ leg.to }}</b> {{ leg.arrive }}</span><small>{{ leg.line }} · {{ leg.direction }}{{ leg.express ? ' · 급행' : '' }}</small></span>
+            </li>
+          </ol>
+          <p v-if="!message.plan.live_used" class="assistant-route-note">실시간 지연 정보 없이 시간표 기준으로 계산했어요.</p>
+          <button type="button" class="assistant-apply" @click="applyPlan(message.plan)">결과 화면에서 자세히 보기 <AppIcon name="arrow" :size="16" /></button>
+        </section>
+        <button v-else-if="message.plan" type="button" class="assistant-apply" @click="applyPlan(message.plan)">결과 화면에서 경로 보기 <AppIcon name="arrow" :size="16" /></button>
       </div>
       <div v-if="busy" class="assistant-message assistant is-pending"><p><i class="button-spinner" aria-hidden="true"></i>시간표를 확인하는 중…</p></div>
     </div>

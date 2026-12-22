@@ -503,5 +503,5 @@ onUnmounted(() => {
   <MethodDialog ref="aboutDialog" />
   <StationTimetable ref="timetableDialog" :network="state.network" @select-station="selectStation" />
   <ToastNotice :message="state.toast" />
-  <AssistantPanel @apply-plan="applyPlan" />
+  <AssistantPanel :network="state.network" @apply-plan="applyPlan" />
 </template>

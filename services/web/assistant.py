@@ -94,7 +94,7 @@ def station_name(station_id):
 
 
 def route_summary(route):
-    legs = [{'line': LINES.get(leg['line_id'], {}).get('name', leg['line_id']),
+    legs = [{'line_id': leg['line_id'], 'line': LINES.get(leg['line_id'], {}).get('name', leg['line_id']),
              'from': station_name(leg['origin']), 'to': station_name(leg['destination']),
              'board': hhmm(leg.get('board_at')), 'arrive': hhmm(leg.get('arrive_at')),
              'direction': leg.get('direction_label'), 'express': bool(leg.get('express'))}
@@ -106,6 +106,7 @@ def route_summary(route):
             'legs': legs}
 
 
+MAIN_OPTION = {'arrive': '가장 늦게 출발', 'depart': '가장 빨리 도착'}
 CATEGORIES = (('latest', '가장 늦게 출발'), ('fastest', '가장 빨리 도착'),
               ('recommended', '추천 (5분 여유)'))
 
@@ -132,8 +133,13 @@ def tool_plan_route(args, recommend):
         raise ValueError('time은 YYYY-MM-DDTHH:MM 형식이어야 합니다.')
     payload = {'origin': origin, 'destination': destination, 'time_mode': mode,
                ('depart_at' if mode == 'depart' else 'deadline'): when}
-    plan = {'origin': origin, 'destination': destination, 'time_mode': mode, 'time': when}
-    return plan_summary(recommend(payload)), plan
+    summary = plan_summary(recommend(payload))
+    # 화면 경로 카드에 보일 대표 경로: 도착 기준은 '가장 늦게 출발', 출발 기준은 '가장 빨리 도착' (결과 화면 첫 탭과 같다)
+    options = summary['options']
+    main = options.get(MAIN_OPTION[mode]) or next(iter(options.values()), None)
+    plan = {'origin': origin, 'destination': destination, 'time_mode': mode, 'time': when,
+            'route': main, 'live_used': summary['live_used']}
+    return summary, plan
 
 
 def tool_station_departures(args, timetable, now):
@@ -184,13 +190,15 @@ def system_prompt(now):
         '2. 역은 find_station으로 ID를 찾은 뒤 쓴다. 같은 이름 역이 여러 개면(예: 신촌 2호선/경의중앙선) 어느 쪽인지 묻는다.\n'
         '3. "몇 시까지 도착"이면 time_mode=arrive, "몇 시에 출발/지금 출발"이면 depart. 날짜를 말하지 않으면 '
         '앞으로 가장 가까운 그 시각으로 본다. 출발역·도착역·시각 중 모르는 게 있으면 지어내지 말고 물어본다.\n'
-        '4. 경로 답변은 "몇 시 몇 분에 어느 역에서 몇 호선 타기 → 환승 → 도착 시각" 순서로 2~4줄. '
-        '결과에 여러 선택지가 있으면 질문에 맞는 것 하나를 고르고, 필요하면 다른 선택지를 한 줄 덧붙인다.\n'
+        '4. 경로를 계산하면 화면에 경로 카드(출발·도착 시각, 타는 역·노선·환승)가 답 아래 따로 나온다. 카드는 도착 기준이면 '
+        '"가장 늦게 출발", 출발 기준이면 "가장 빨리 도착" 선택지를 보여 준다. 그러니 답은 그 선택지로 '
+        '"몇 시 몇 분에 어느 역에서 나가면 몇 시 몇 분에 도착" 한두 문장만 쓰고, 노선·환승 순서는 되풀이하지 않는다. '
+        '여유가 빠듯하면 다른 선택지(예: 추천 5분 여유)를 한 문장 덧붙인다.\n'
         '5. 평일 출퇴근 서비스다. 주말·공휴일, 7일보다 먼 날은 계산이 안 된다. 도구가 오류를 주면 그 이유를 쉬운 말로 전한다.\n'
-        '   실시간 열차 지연은 평일 06:30–09:30, 17:30–20:30에만 반영된다. 그 밖의 평일 시각은 시간표 기준이라고 한 번 알려 준다 '
-        '(도구 결과 live_used가 false면 시간표 기준).\n'
+        '   실시간 열차 지연은 평일 06:30–09:30, 17:30–20:30에만 반영된다. 경로 카드에는 시간표 기준인지 따로 표시되므로 '
+        '경로 답에서는 말하지 않는다. 역 시간표 답에서만 live_used가 false면 시간표 기준이라고 짧게 알린다.\n'
         '6. 지하철 경로·시간과 관계없는 질문에는 이 서비스가 도울 수 있는 일을 짧게 안내한다.\n'
-        '7. 마크다운 표·제목은 쓰지 않는다. 필요하면 줄바꿈과 "→"만 쓴다.'
+        '7. 마크다운을 쓰지 않는다: 별표(*, **), #, 표, 목록 기호 없이 평범한 문장과 줄바꿈만 쓴다.'
     )
 
 
@@ -301,6 +309,15 @@ def call_llm(messages, timeout):
     return call_openai(messages, timeout, settings)
 
 
+def plain_text(text):
+    """AI가 지시를 어기고 마크다운을 써도 화면에 기호가 보이지 않게: **굵게**·*기울임*·# 제목·목록 기호를 평문으로."""
+    text = re.sub(r'\*\*(.+?)\*\*|__(.+?)__', lambda m: m.group(1) or m.group(2), text, flags=re.S)
+    text = re.sub(r'(?m)^[ \t]*[*\-][ \t]+', '• ', text)
+    text = re.sub(r'(?m)^[ \t]*#{1,6}[ \t]*', '', text)
+    text = text.replace('*', '').replace('`', '')
+    return re.sub(r'\n{3,}', '\n\n', text).strip()
+
+
 def clean_history(messages):
     if not isinstance(messages, list) or not messages:
         raise ValueError('질문을 입력해 주세요.')
@@ -355,7 +372,7 @@ def answer(messages, now=None, llm=None, recommend=None, timetable=None):
         message = llm(conversation, min(CALL_TIMEOUT, left))
         calls = message.get('tool_calls') or []
         if not calls:
-            reply = (message.get('content') or '').strip()
+            reply = plain_text(message.get('content') or '')
             return {'reply': reply or '답을 만들지 못했어요. 다시 물어봐 주세요.', 'plan': plan}
         conversation.append({'role': 'assistant', 'content': message.get('content'), 'tool_calls': calls,
                              '_raw': message.get('_raw')})
