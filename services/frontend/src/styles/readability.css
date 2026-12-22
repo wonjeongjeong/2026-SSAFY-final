@@ -75,7 +75,8 @@ button:disabled { cursor: not-allowed; }
   .panel-results .journey-tabs button { flex: 1 1 auto; white-space: nowrap; padding-inline: 10px; }
   .app-shell .intro { display: none; }
   .panel-search { overflow-y: auto; padding: 16px; border-right: 1px solid var(--line); background: var(--bg); }
-  .panel-results { margin: 0; overflow-y: auto; padding: 18px 18px 28px; background: #fff; border-right: 1px solid var(--line);
+  /* 스크롤바 자리를 항상 비워 둠: 내용 길이(경로 있음/없음)에 따라 카드 너비가 17px씩 달라지지 않게 (Windows, 12/22) */
+  .panel-results { margin: 0; overflow-y: auto; scrollbar-gutter: stable; padding: 18px 18px 28px; background: #fff; border-right: 1px solid var(--line);
     box-shadow: 8px 0 20px #00383e12; position: relative; z-index: 2; }
   .panel-results .results-section { margin: 0; }
   .panel-results .journey-options { grid-template-columns: minmax(0, 1fr); }
