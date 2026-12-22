@@ -4,7 +4,7 @@
 
 | 항목 | 내용 |
 |---|---|
-| 팀 | 2인 (A: 수집·스트림·실시간, B: 배치·ML·서비스) |
+| 팀 | 2인 (A: 수집·스트림·실시간, B: 배치·서비스) |
 | 저장소 | final-pjt (`2026-SSAFY-final`) |
 | 문서 기준일 | 2026-12-17 |
 | 원 기획서 | [docs/final-proposal.pdf](docs/final-proposal.pdf) (2026-11-10) |
@@ -1102,7 +1102,7 @@ PyFlink로 작성해 Python 규칙(`derive.py`)을 그대로 import한다. 전�
 | — | 일 배치 | `pipelines/batch/spark/`, `pipelines/batch/dags/` 🔶 | Spark 작업, Airflow DAG |
 | `services/web/*.py` | 추천 엔진, 경로 탐색, 구형 표준 라이브러리 서버 | `services/backend/` (Django) | 추천 로직 모듈은 재사용, `services/web/server.py`는 Django 운영 확인 후 삭제(12/19, git 기록에 남음) |
 | `services/web/public/` | 기존 HTML/CSS/JS 화면·동작 | `services/frontend/src/components/` (Vue 3 + Vite) | 화면·상호작용은 Vue. Python 계산 모듈은 Django에서 호출 |
-| — | RAG·Agent, 벡터 | `services/api/assistant/`, `ml/` 🔶 | |
+| — | RAG·Agent, 벡터 | `services/api/assistant/` 🔶 | |
 | `infra/kafka.compose.yml`, `*.service` | Kafka·Redis, systemd | `infra/docker-compose.yml` 🔄 | EC2 한 대의 전체 스택 (수집기는 systemd 유지) |
 | `sql/postgres/schema.sql` | 서비스 원본 스키마 | 그대로 + pgvector 표 🔶 | 옛 SQLite 스키마는 12/19 삭제 (git 기록에 남음) |
 | `data/archive/` | 로컬 Parquet 보관 | HDFS `/subway/` 🔄 | |

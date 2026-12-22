@@ -157,9 +157,8 @@ tests/               # 중복·재시작·오류·시각·지연/통계 검증
 docs/                # 기획서 사본·요구사항·출처·데이터 계약
 pipelines/streaming/ # Kafka 위치 스트림 실행법·후속 처리 설계
 pipelines/batch/     # Spark·Airflow 설계
-ml/                  # P50/P95·환승/탑승 대기 모델 설계
 services/            # FastAPI·웹 서비스 설계
 infra/               # 로컬 Kafka Compose·EC2 전송 서비스 템플릿
 ```
 
-Kafka 위치 전송기와 로컬 웹 초안이 구현되어 있습니다. `kafka_pipeline.py`는 기존 SQLite에 커밋된 위치를 별도 프로세스에서 Kafka로 보내며, 실패 시 마지막 ACK 체크포인트부터 재시도합니다. [Kafka 실행·EC2 연결 방법](../pipelines/streaming/README.md)을 참고하세요. Flink·Redis 및 스트림 결과의 추천 API 연결, Spark·Airflow·ML은 후속 범위입니다. 상세 내용은 [요구사항](requirements.md), [데이터 출처와 제약](data-sources.md), [데이터 계약](data-contract.md)을 참고하세요.
+Kafka 위치 전송기와 로컬 웹 초안이 구현되어 있습니다. `kafka_pipeline.py`는 기존 SQLite에 커밋된 위치를 별도 프로세스에서 Kafka로 보내며, 실패 시 마지막 ACK 체크포인트부터 재시도합니다. [Kafka 실행·EC2 연결 방법](../pipelines/streaming/README.md)을 참고하세요. Flink·Redis 및 스트림 결과의 추천 API 연결, Spark·Airflow는 후속 범위입니다. 상세 내용은 [요구사항](requirements.md), [데이터 출처와 제약](data-sources.md), [데이터 계약](data-contract.md)을 참고하세요.
