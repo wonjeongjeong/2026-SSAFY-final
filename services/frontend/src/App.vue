@@ -282,8 +282,7 @@ onUnmounted(() => {
           @select-trip="selectTrip" @refresh="refreshNow" @start-trip="startTrip" @stop-trip="stopTrip" @advance-trip="advanceTrip" @close="state.resultsOpen = false" />
     </div>
     <div class="map-pane">
-      <NetworkMap :network="state.network" :origin="state.origin" :destination="state.destination" :trip="selectedTrip"
-        :observations="state.observations" @select-station="selectStation" @show-timetable="timetableDialog?.open($event)" @reset-selection="resetSelection" />
+      <NetworkMap :network="state.network" :origin="state.origin" :destination="state.destination" :trip="selectedTrip" @select-station="selectStation" @show-timetable="timetableDialog?.open($event)" @reset-selection="resetSelection" />
     </div>
   </main>
   <!-- 운행 데이터·꼬리말은 PC에서 앱 화면 아래(스크롤하면 보임) -->

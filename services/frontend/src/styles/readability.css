@@ -69,7 +69,10 @@ button:disabled { cursor: not-allowed; }
   .panel-search { grid-column: 1; grid-row: 1; }
   .panel-results { grid-column: 2; grid-row: 1; }
   .map-pane { grid-column: 3; grid-row: 1; min-height: 0; overflow: hidden; }
-  .app-shell.has-results { grid-template-columns: 360px 440px minmax(0, 1fr); }
+  .app-shell.has-results { grid-template-columns: 360px 480px minmax(0, 1fr); }
+  /* 결과 탭 4개를 한 줄에, 이름은 줄바꿈 없이 (440px에선 '추천 (5분 여유)'가 다음 줄로 넘어감, 12/22) */
+  .panel-results .journey-tabs { flex-wrap: nowrap; gap: 6px; }
+  .panel-results .journey-tabs button { flex: 1 1 auto; white-space: nowrap; padding-inline: 10px; }
   .app-shell .intro { display: none; }
   .panel-search { overflow-y: auto; padding: 16px; border-right: 1px solid var(--line); background: var(--bg); }
   .panel-results { margin: 0; overflow-y: auto; padding: 18px 18px 28px; background: #fff; border-right: 1px solid var(--line);

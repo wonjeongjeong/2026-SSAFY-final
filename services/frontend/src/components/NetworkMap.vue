@@ -1,7 +1,7 @@
 <script setup>
 import { computed, nextTick, ref, watch } from 'vue';
 
-const props = defineProps({ network: Object, origin: String, destination: String, trip: Object, observations: { type: Array, default: () => [] } });
+const props = defineProps({ network: Object, origin: String, destination: String, trip: Object });
 const emit = defineEmits(['select-station', 'show-timetable', 'reset-selection']);
 const svg = ref(null);
 const focusLine = ref(null);
@@ -25,22 +25,6 @@ const edgeMap = computed(() => {
     map.set(`${edge.line_id}:${edge.destination}:${edge.origin}`, [...edge.points].reverse());
   }
   return map;
-});
-const trains = computed(() => {
-  const slots = new Map();
-  return props.observations.flatMap((entry) => {
-    const line = props.network?.lines.find((item) => item.name === entry.line);
-    if (!line || (focusLine.value && focusLine.value !== line.id)) return [];
-    const stale = Date.now() - new Date(entry.collected_at).getTime() > 120_000;
-    return (entry.trains || []).flatMap((train) => {
-      const norm = (value) => String(value ?? '').replace(/[\s·]/g, '').replace(/\(.*?\)/g, '');
-      const station = props.network.stations.find((item) => item.lines.includes(line.id) && [item.name, ...(item.aliases || [])].some((name) => norm(name) === norm(train.station_name)));
-      if (!station) return [];
-      const slot = slots.get(station.id) || 0;
-      slots.set(station.id, slot + 1);
-      return [{ ...train, line, station, stale, x: station.x + (slot % 4) * 11 - 15, y: station.y - 17 - Math.floor(slot / 4) * 11, express: ['1', '7'].includes(train.express_code) }];
-    });
-  });
 });
 
 function lineName(id) { return props.network?.lines.find((line) => line.id === id)?.name || id; }
@@ -161,8 +145,7 @@ watch(routeKey, (key) => {
         <text :x="labelFor(station, shapeFor(station)).x" :y="labelFor(station, shapeFor(station)).y" :text-anchor="labelFor(station, shapeFor(station)).anchor" :transform="labelFor(station, shapeFor(station)).rotate" :style="labelFor(station, shapeFor(station)).size ? { fontSize: `${labelFor(station, shapeFor(station)).size}px` } : {}">{{ station.name.length > 7 ? station.name.slice(0, 5) : station.name }}</text>
         <g v-if="station.id === origin || station.id === destination" class="station-badge" transform="translate(-29 -65)"><rect width="58" height="30" rx="8"/><path d="M24 30l5 7 5-7" fill="#19313b"/><text x="29" y="21" text-anchor="middle">{{ station.id === origin ? '출발' : '도착' }}</text></g>
       </g></g>
-      <g id="train-layer"><g v-for="(train, index) in trains" :key="`${train.line.id}-${train.train_no}-${index}`" class="observed-train" :class="{ stale: train.stale }" :transform="`translate(${train.x} ${train.y})`"><title>{{ train.line.name }} {{ train.train_no }} · {{ train.station_name }} · 관측 {{ train.observed_at }} / 수집 {{ train.collected_at }}</title><rect width="13" height="10" rx="3" :fill="train.line.color" :stroke="train.express ? '#d32e32' : 'white'" :stroke-width="train.express ? 2.5 : 1.5"/></g></g>
     </svg><div v-if="menu" ref="menuRef" class="station-menu" :class="{ above: menu.above }" :style="{ left: `${menu.x}px`, top: `${menu.y}px` }" role="menu" :aria-label="`${menuStation?.name || ''} 역 메뉴`" @keydown.esc="menu = null"><div class="station-menu-head"><b>{{ menuStation?.name }}</b><span><i v-for="line in menuStation?.lines || []" :key="line" class="line-dot" :style="{ background: network.lines.find((row) => row.id === line)?.color, color: network.lines.find((row) => row.id === line)?.text_color || '#fff' }">{{ /^\d+$/.test(line) ? line : network.lines.find((row) => row.id === line)?.name }}</i></span></div><button type="button" role="menuitem" @click="chooseMenu('origin')"><span class="menu-mark origin">출</span>출발지로 선택</button><button type="button" role="menuitem" @click="chooseMenu('destination')"><span class="menu-mark destination">도</span>도착지로 선택</button><button type="button" role="menuitem" @click="chooseMenu('timetable')"><span class="menu-mark">◷</span>열차 시간표 보기</button></div><div class="zoom-controls"><button type="button" aria-label="노선도 확대" @click="zoomBy(1.2)">+</button><span id="zoom-label">{{ Math.round(zoom * 100) }}%</span><button type="button" aria-label="노선도 축소" @click="zoomBy(1 / 1.2)">−</button><button type="button" aria-label="노선도 전체 보기" @click="focus(null)">⛶</button></div><div id="station-popup" class="station-popup" hidden></div></div>
-    <div class="map-footer"><span><i class="map-train-dot"></i><span id="network-summary">{{ network ? `${network.lines.length}개 노선 · ${network.stations.length}개 역 · 지선 포함${network.map.credit ? ` · ${network.map.credit}` : ''}` : '노선도를 불러오는 중' }}</span></span><span id="observed-summary">{{ observations.length ? `실제 관측 위치 ${trains.length}건` : '지도 열차는 최근 저장 위치' }}</span></div>
+    <div class="map-footer"><span><i class="map-train-dot"></i><span id="network-summary">{{ network ? `${network.lines.length}개 노선 · ${network.stations.length}개 역 · 지선 포함${network.map.credit ? ` · ${network.map.credit}` : ''}` : '노선도를 불러오는 중' }}</span></span></div>
   </section>
 </template>
