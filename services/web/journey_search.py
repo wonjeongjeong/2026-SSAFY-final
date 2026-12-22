@@ -239,7 +239,9 @@ class Search:
                 service_date=run['service_date'],start_index=segment['_start'],end_index=segment['_end'])
             stations=[stops[0]['station']]
             for a,b in zip(stops,stops[1:]): stations.extend(map_path(segment['line_id'],a['station'],b['station'])[1:])
-            clean.update(stations=stations,stop_stations=[s['station'] for s in stops])
+            # stop_times: 정차역마다 시각 (탈 역은 출발, 나머지는 도착) - 화면 '자세히 보기'의 정차역 목록
+            clean.update(stations=stations,stop_stations=[s['station'] for s in stops],
+                stop_times=[iso(s['departure'] if n==0 else s['arrival']) for n,s in enumerate(stops)])
             materialized.append(clean)
         legs=materialized
         transfers=[]

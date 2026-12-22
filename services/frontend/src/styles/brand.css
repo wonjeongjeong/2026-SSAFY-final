@@ -97,6 +97,13 @@ main { width: min(100% - 64px, 1408px); max-width: none; padding: 0; }
 .train-shift span { font-size: 12px; color: #4d6159; }
 .train-shift button { flex-shrink: 0; min-height: 40px; padding: 0 12px; border: 1px solid #cfe0d9; border-radius: 9px; background: #fff; color: #165b54; font-weight: 700; font-size: 13px; cursor: pointer; }
 .train-shift button:disabled { opacity: .5; cursor: wait; }
+/* 곧 오는 열차 · 정차역 목록 */
+.ride-content .upcoming-trains { color: #165b54; }
+.stop-list { margin: 6px 0 2px; font-size: 12px; color: #4d6159; }
+.stop-list summary { cursor: pointer; color: #466d5c; }
+.stop-list ol { list-style: none; margin: 8px 0 0; padding: 0 0 0 4px; }
+.stop-list li { display: flex; gap: 10px; padding: 3px 0; }
+.stop-list li span { width: 40px; flex-shrink: 0; color: #809186; font-variant-numeric: tabular-nums; }
 .shift-note { margin: -8px 0 14px; font-size: 12px; color: #a1531c; text-align: center; }
 .empty-state, .search-progress { border: 1px solid var(--line); background: #fff; border-radius: 15px; min-height: 160px; }
 .empty-state > span { display: grid; place-items: center; width: 48px; height: 48px; flex-shrink: 0; border-radius: 15px; background: #edf5eb; color: #297365; font-size: 26px; }
