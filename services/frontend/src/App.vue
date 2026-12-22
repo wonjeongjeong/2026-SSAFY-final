@@ -1,5 +1,5 @@
 <script setup>
-import { computed, onMounted, onUnmounted, reactive, ref } from 'vue';
+import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue';
 import { isWeekendService, serviceTime, WEEKEND_MESSAGE } from './serviceDay.js';
 import SiteHeader from './components/SiteHeader.vue';
 import IntroBanner from './components/IntroBanner.vue';
@@ -25,7 +25,9 @@ const state = reactive({
   result: null, pending: null, busy: false, searching: false, formError: '', updateNote: '', category: defaultCategory('arrive'), selectedKey: null,
   // resultsOpen: PC에서 결과 패널(검색 조건 옆 카드)을 펼쳤는지. 검색하면 열리고 ✕로 닫는다
   hasSearched: false, resultsOpen: false, observations: [], collectorData: null, collectorStatus: '연결 중…', collectorError: '',
-  tripSession: null, tripBusy: false, tripError: '', toast: '',
+  toast: '',
+  // track: 보고 있는 경로의 실시간 따라가기 { key, picks: { 구간 번호: 탄 열차 trip_id }, result }
+  track: null, trackError: '',
   // shift: 고른 경로의 이전차·다음차 { key, trip, offset(0 = 추천 열차, -1 = 한 대 앞), departed }
   shift: null, shiftBusy: false, shiftError: '',
 });
@@ -35,7 +37,7 @@ const resultsSection = ref(null);
 // 결과 패널은 검색을 시작한 뒤에만 보인다 (검색 전에는 검색 조건 + 노선도만)
 const showResults = computed(() => state.resultsOpen && (state.hasSearched || Boolean(state.result)));
 let requestNumber = 0, refreshTimer, collectorTimer, toastTimer;
-let searchController = null, backgroundSearch = false, shiftNumber = 0;
+let searchController = null, backgroundSearch = false, shiftNumber = 0, trackNumber = 0;
 
 const stationById = computed(() => new Map((state.network?.stations || []).map((station) => [station.id, station])));
 const originName = computed(() => stationById.value.get(state.origin)?.name || '출발역');
@@ -55,6 +57,11 @@ const routes = computed(() => {
 const baseTrip = computed(() => routes.value.find((trip) => trip.route_key === state.selectedKey) || null);
 // 이전차·다음차로 옮겼으면 그 열차를 자세한 내용·노선도·이동 시작에 쓴다
 const selectedTrip = computed(() => (state.shift && state.shift.key === state.selectedKey ? state.shift.trip : baseTrip.value));
+// 실시간 따라가기는 '보고 있는 경로 + 이전차·다음차 위치'마다 따로
+const trackKey = computed(() => (selectedTrip.value ? `${state.selectedKey}|${state.shift?.offset || 0}|${selectedTrip.value.legs[0].trip_id}` : null));
+const currentTrack = computed(() => (state.track && state.track.key === trackKey.value ? state.track : null));
+// 자세한 내용·노선도에 보일 경로: 따라가기 결과가 있으면 실시간 시각, 없으면 고른 경로
+const shownTrip = computed(() => currentTrack.value?.result?.trip ? { ...currentTrack.value.result.trip, route_key: state.selectedKey } : selectedTrip.value);
 
 function notify(message) {
   state.toast = message;
@@ -62,7 +69,6 @@ function notify(message) {
   toastTimer = window.setTimeout(() => { state.toast = ''; }, 2600);
 }
 function invalidate() {
-  if (state.tripSession) return;
   requestNumber += 1;
   searchController?.abort();
   searchController = null;
@@ -159,7 +165,6 @@ function applyResult(result) {
 
 // background=true: 15초 자동 갱신. 결과를 pending에만 담고 화면은 그대로 둔다
 async function search({ scroll = false, background = false } = {}) {
-  if (state.tripSession) return updateTrip();
   if (state.busy) {
     if (background) return;
     // 자동 갱신이 도는 중에 직접 누르면 그 요청을 끊고 바로 화면에 넣을 계산을 새로 한다
@@ -236,53 +241,54 @@ async function refreshCollector() {
   }
 }
 
-async function updateTrip() {
-  const session = state.tripSession;
-  if (!session || state.tripBusy || document.visibilityState !== 'visible') return;
-  const leg = session.currentLeg;
-  state.tripBusy = true;
-  state.tripError = '';
+// 실시간 따라가기: 곧 타거나 타고 있는 경로만 (먼 시각의 경로는 실시간 정보가 없다)
+function trackable(trip) {
+  const now = Date.now() / 1000;
+  return trip && trip.arrive_ts > now && trip.board_ts < now + 3600;
+}
+async function trackTrip() {
+  const plan = selectedTrip.value, key = trackKey.value;
+  if (!trackable(plan) || document.visibilityState !== 'visible') return;
+  const track = state.track?.key === key ? state.track : (state.track = { key, picks: {}, result: null });
+  const picks = track.picks;
+  const firstPick = Math.min(...Object.keys(picks).map(Number));
+  const request = ++trackNumber;
   try {
-    const response = await fetch('/api/trip/update', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({
-      trip_id: leg.trip_id, service_date: leg.service_date, start_index: leg.start_index, end_index: leg.end_index,
-      destination: session.destination, transfer_extra_minutes: session.transferExtra,
-      boarding_seconds: session.boardingSeconds, max_transfers: session.maxTransfers, transfer_overrides: session.overrides,
+    const response = await fetch('/api/route/track', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({
+      // 고른 열차는 picked, 그 뒤 구간은 서버가 다시 잇는다 (trip_id 없음)
+      legs: plan.legs.map((leg, index) => ({ line_id: leg.line_id, direction: leg.direction, origin: leg.origin, destination: leg.destination,
+        ...(picks[index] ? { trip_id: picks[index], picked: true } : index > firstPick ? {} : { trip_id: leg.trip_id }) })),
+      service_date: plan.legs[0].service_date,
+      ...(state.result?.deadline ? { deadline: state.result.deadline } : {}),
+      transfer_extra_minutes: Number(state.transferExtraMinutes), boarding_seconds: 30, transfer_overrides: state.transferOverrides,
     }) });
     const value = await response.json();
-    if (!response.ok) throw new Error(value.error || '이동 경로를 갱신하지 못했습니다.');
-    if (state.tripSession === session) session.latest = value;
+    if (request !== trackNumber || state.track !== track) return;
+    if (!response.ok) throw new Error(value.error || '실시간 정보를 확인하지 못했어요.');
+    track.result = value;
+    state.trackError = '';
   } catch (error) {
-    if (state.tripSession === session) state.tripError = error.message;
-  } finally { state.tripBusy = false; }
+    if (request === trackNumber) state.trackError = error.message;
+  }
 }
-function startTrip() {
-  if (!selectedTrip.value?.legs?.length) return;
-  state.tripSession = {
-    currentLeg: selectedTrip.value.legs[0], destination: state.destination,
-    initialArrival: selectedTrip.value.arrive_at, latest: null,
-    transferExtra: state.transferExtraMinutes, boardingSeconds: 30, maxTransfers: state.maxTransfers,
-    overrides: { ...state.transferOverrides },
-  };
-  updateTrip();
+// 환승에서 실제로 탄 열차를 고르면 그 뒤 구간을 다시 계산
+function pickTransfer(index, tripId) {
+  if (!state.track || state.track.key !== trackKey.value) return;
+  const picks = Object.fromEntries(Object.entries(state.track.picks).filter(([key]) => Number(key) < index));
+  state.track.picks = { ...picks, [index]: tripId };
+  trackTrip();
 }
-function advanceTrip(continuation) {
-  const next = continuation?.legs?.[0];
-  if (!next || !state.tripSession) return;
-  state.tripSession.currentLeg = next;
-  state.tripSession.latest = null;
-  updateTrip();
-}
-function stopTrip() { state.tripSession = null; state.tripError = ''; }
+watch(trackKey, () => { state.track = null; state.trackError = ''; trackTrip(); });
 // '지금 갱신': 뒤에서 받아 둔 결과가 있으면 그걸 바로 보여주고, 없으면 새로 계산한다
 function refreshNow() {
-  if (state.tripSession) return updateTrip();
+  trackTrip();
   if (state.pending) return applyResult(state.pending);
   return search();
 }
 function onVisibility() {
   if (document.visibilityState !== 'visible') return;
-  if (state.tripSession && state.tripSession.latest?.status !== 'complete') updateTrip();
-  else if (canRefresh()) search({ background: true });
+  trackTrip();
+  if (canRefresh()) search({ background: true });
 }
 
 onMounted(async () => {
@@ -303,8 +309,8 @@ onMounted(async () => {
     // 처음 열 때는 역만 채우고 검색하지 않는다: 사용자가 '검색'을 누를 때 계산 (불필요한 서버 계산·검색 중 입력 변경 방지)
     refreshTimer = window.setInterval(() => {
       if (document.visibilityState !== 'visible') return;
-      if (state.tripSession) { if (state.tripSession.latest?.status !== 'complete') updateTrip(); }
-      else if (canRefresh()) search({ background: true });
+      trackTrip();
+      if (canRefresh()) search({ background: true });
     }, 15_000);
     collectorTimer = window.setInterval(refreshCollector, 30_000);
     document.addEventListener('visibilitychange', onVisibility);
@@ -336,12 +342,13 @@ onUnmounted(() => {
     <div v-show="showResults" class="panel-results">
         <JourneyResults ref="resultsSection" :result="state.result" :routes="routes" :category="state.category" :selected-key="state.selectedKey" :time-mode="state.timeMode"
           :origin-name="originName" :destination-name="destinationName" :network="state.network" :busy="state.busy"
-          :update-note="state.updateNote" :trip-session="state.tripSession" :trip-error="state.tripError" :detail-trip="selectedTrip" :shift="state.shift"
+          :update-note="state.updateNote" :detail-trip="shownTrip" :shift="state.shift"
+          :track="currentTrack?.result" :track-error="state.trackError" :planned-arrival="selectedTrip?.arrive_at" @pick-transfer="pickTransfer"
           :shift-busy="state.shiftBusy" :shift-error="state.shiftError" @shift="shiftTrip" @select-category="chooseCategory"
-          @select-trip="selectTrip" @refresh="refreshNow" @start-trip="startTrip" @stop-trip="stopTrip" @advance-trip="advanceTrip" @close="state.resultsOpen = false" />
+          @select-trip="selectTrip" @refresh="refreshNow" @close="state.resultsOpen = false" />
     </div>
     <div class="map-pane">
-      <NetworkMap :network="state.network" :origin="state.origin" :destination="state.destination" :trip="selectedTrip" @select-station="selectStation" @show-timetable="timetableDialog?.open($event)" @reset-selection="resetSelection" />
+      <NetworkMap :network="state.network" :origin="state.origin" :destination="state.destination" :trip="shownTrip" @select-station="selectStation" @show-timetable="timetableDialog?.open($event)" @reset-selection="resetSelection" />
     </div>
   </main>
   <!-- 운행 데이터·꼬리말은 PC에서 앱 화면 아래(스크롤하면 보임) -->

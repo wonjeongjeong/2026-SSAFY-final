@@ -2,7 +2,7 @@
 import unittest
 
 from test_planner import DAY, IDS, run
-from route_shift import shift_route
+from route_shift import shift_route, track_route
 
 RUNS = [run('3', '3001', [('대곡', '07:20'), ('교대', '08:03')]),
         run('3', '3003', [('대곡', '07:26'), ('교대', '08:09')]),
@@ -54,6 +54,55 @@ class RouteShiftTests(unittest.TestCase):
             shift('sideways')
         with self.assertRaises(ValueError):
             shift('prev', legs=[])
+
+
+
+def track(second='2-2203', now='07:24', feed=None, picked=False, **changes):
+    h, m = map(int, now.split(':'))
+    legs = [{**LEGS[0], 'trip_id': '3-3003'}, {**LEGS[1], 'trip_id': second, 'picked': picked}]
+    payload = {'legs': legs, 'service_date': '2026-11-17', 'transfer_extra_minutes': 0, 'boarding_seconds': 0,
+               'transfer_overrides': {f"{IDS['교대']}:3:2": 120}, **changes}
+    return track_route(payload, DAY.replace(hour=h, minute=m), RUNS, feed or {'available': False})
+
+
+class RouteTrackTests(unittest.TestCase):
+    def numbers(self, result):
+        return [leg['train_no'] for leg in result['trip']['legs']]
+
+    def options(self, result):
+        return [(o['role'], o['trip_id'], o['arrive_at'][11:16], o['tight']) for o in result['transfers'][0]['options']]
+
+    def test_on_time_keeps_trains_and_offers_next(self):
+        result = track()
+        self.assertEqual(self.numbers(result), ['3003', '2203'])
+        self.assertFalse(result['transfers'][0]['missed'])
+        self.assertEqual(self.options(result), [('planned', '2-2203', '08:18', False), ('later', '2-2205', '08:25', False)])
+
+    def test_delay_misses_transfer_and_moves_to_next_train(self):
+        # 3003이 5분 늦게 달림: 교대 08:14 도착 + 2분 → 08:12 열차를 놓치고 08:19 열차
+        current = DAY.replace(hour=7, minute=31)   # 07:26 출발 예정 열차가 07:31에 대곡 출발
+        delay = {'line': '3호선', 'train_no': '3003', 'station_name': '대곡', 'direction': '1', 'destination': '교대',
+                 'observed_at': current.isoformat(), 'scheduled_at': DAY.replace(hour=7, minute=26).isoformat(),
+                 'match_status': 'matched_observation_interval', 'delay_seconds': 300}
+        result = track(now='07:31', feed={'available': True, 'source': 'kafka_redis', 'delays': [delay]})
+        self.assertEqual(self.numbers(result), ['3003', '2205'])
+        self.assertTrue(result['transfers'][0]['missed'])
+        self.assertEqual(result['live_legs'], [True, False])
+        self.assertEqual(result['trip']['arrive_at'][11:16], '08:25')
+
+    def test_tight_earlier_train_and_picking_it(self):
+        # 여유 2분: 08:09 도착 + 걷기 2분 = 08:11, 여유까지 08:13 → 08:12 열차는 '빠듯'
+        result = track(transfer_extra_minutes=2)
+        self.assertEqual(self.numbers(result), ['3003', '2205'])
+        self.assertEqual(self.options(result), [('earlier', '2-2203', '08:18', True), ('planned', '2-2205', '08:25', False)])
+        picked = track(transfer_extra_minutes=2, picked=True)
+        self.assertEqual(self.numbers(picked), ['3003', '2203'])
+        self.assertFalse(picked['transfers'][0]['missed'])
+
+    def test_unknown_first_train(self):
+        with self.assertRaises(ValueError):
+            track_route({'legs': [{**LEGS[0], 'trip_id': 'gone'}], 'service_date': '2026-11-17'},
+                        DAY.replace(hour=7), RUNS, {'available': False})
 
 
 if __name__ == '__main__':

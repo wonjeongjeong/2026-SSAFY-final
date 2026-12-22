@@ -129,7 +129,3 @@ button:disabled { cursor: not-allowed; }
   color: #496761;
   font-variant-numeric: tabular-nums;
 }
-
-/* 경로 자세히 보기 아래: 안내 문구 · '이 경로로 이동 시작' 버튼 · 설명이 붙어 보이지 않게 */
-#trip-tracker { margin-top: 20px; }
-.trip-caption { margin-top: 10px; }
