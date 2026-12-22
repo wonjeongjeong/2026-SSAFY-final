@@ -29,7 +29,7 @@ const state = reactive({
   toast: '',
   // favorites: 자주 가는 경로 (이 브라우저 localStorage, favorites.js)
   favorites: [],
-  // track: 보고 있는 경로의 실시간 따라가기 { key, picks: { 구간 번호: 탄 열차 trip_id }, result }
+  // track: 보고 있는 경로의 실시간 따라가기 { key, picks: { 구간 번호: 탄 열차 trip_id }, detour: 고른 다른 길 { leg_index, legs }, result }
   track: null, trackError: '',
   // shift: 고른 경로의 이전차·다음차 { key, trip, offset(0 = 추천 열차, -1 = 한 대 앞), departed }
   shift: null, shiftBusy: false, shiftError: '',
@@ -289,14 +289,16 @@ function trackable(trip) {
 async function trackTrip() {
   const plan = selectedTrip.value, key = trackKey.value;
   if (!trackable(plan) || document.visibilityState !== 'visible') return;
-  const track = state.track?.key === key ? state.track : (state.track = { key, picks: {}, result: null });
+  const track = state.track?.key === key ? state.track : (state.track = { key, picks: {}, detour: null, result: null });
   const picks = track.picks;
+  // 다른 길을 골랐으면 그 환승역부터 경로를 바꿔 보낸다
+  const legs = track.detour ? [...plan.legs.slice(0, track.detour.leg_index), ...track.detour.legs] : plan.legs;
   const firstPick = Math.min(...Object.keys(picks).map(Number));
   const request = ++trackNumber;
   try {
     const response = await fetch('/api/route/track', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({
       // 고른 열차는 picked, 그 뒤 구간은 서버가 다시 잇는다 (trip_id 없음)
-      legs: plan.legs.map((leg, index) => ({ line_id: leg.line_id, direction: leg.direction, origin: leg.origin, destination: leg.destination,
+      legs: legs.map((leg, index) => ({ line_id: leg.line_id, direction: leg.direction, origin: leg.origin, destination: leg.destination,
         ...(picks[index] ? { trip_id: picks[index], picked: true } : index > firstPick ? {} : { trip_id: leg.trip_id }) })),
       service_date: plan.legs[0].service_date,
       ...(state.result?.deadline ? { deadline: state.result.deadline } : {}),
@@ -316,6 +318,13 @@ function pickTransfer(index, tripId) {
   if (!state.track || state.track.key !== trackKey.value) return;
   const picks = Object.fromEntries(Object.entries(state.track.picks).filter(([key]) => Number(key) < index));
   state.track.picks = { ...picks, [index]: tripId };
+  trackTrip();
+}
+// 환승역부터 다른 노선으로 바꾸기: 그 뒤에 골랐던 열차는 지운다
+function takeDetour(detour) {
+  if (!state.track || state.track.key !== trackKey.value) return;
+  state.track.picks = Object.fromEntries(Object.entries(state.track.picks).filter(([key]) => Number(key) < detour.leg_index));
+  state.track.detour = { leg_index: detour.leg_index, legs: detour.legs };
   trackTrip();
 }
 watch(trackKey, () => { state.track = null; state.trackError = ''; trackTrip(); });
@@ -387,7 +396,7 @@ onUnmounted(() => {
         <JourneyResults ref="resultsSection" :result="state.result" :routes="routes" :category="state.category" :selected-key="state.selectedKey" :time-mode="state.timeMode"
           :origin-name="originName" :destination-name="destinationName" :network="state.network" :busy="state.busy"
           :update-note="state.updateNote" :detail-trip="shownTrip" :shift="state.shift"
-          :track="currentTrack?.result" :track-error="state.trackError" :planned-arrival="selectedTrip?.arrive_at" @pick-transfer="pickTransfer"
+          :track="currentTrack?.result" :track-error="state.trackError" :planned-arrival="selectedTrip?.arrive_at" @pick-transfer="pickTransfer" @take-detour="takeDetour"
           :shift-busy="state.shiftBusy" :shift-error="state.shiftError" @shift="shiftTrip" @select-category="chooseCategory"
           @select-trip="selectTrip" @refresh="refreshNow" @close="state.resultsOpen = false" />
     </div>

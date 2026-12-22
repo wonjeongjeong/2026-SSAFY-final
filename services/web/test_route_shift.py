@@ -104,6 +104,33 @@ class RouteTrackTests(unittest.TestCase):
             track_route({'legs': [{**LEGS[0], 'trip_id': 'gone'}], 'service_date': '2026-11-17'},
                         DAY.replace(hour=7), RUNS, {'available': False})
 
+    def test_pushed_transfer_offers_faster_other_line(self):
+        # 3003이 5분 늦어 교대 08:14 도착 → 2호선은 08:40뿐(강남 08:42). 3호선 08:17 → 양재 → 신분당선이 강남 08:36
+        runs = [RUNS[1], run('3', '3009', [('교대', '08:17'), ('양재', '08:21')]),
+                run('2', '2203', [('교대', '08:12'), ('강남', '08:14')]),
+                run('2', '2207', [('교대', '08:40'), ('강남', '08:42')]),
+                run('SD', 'D101', [('양재', '08:30'), ('강남', '08:36')])]
+        legs = [{**LEGS[0], 'trip_id': '3-3003'}, {**LEGS[1], 'destination': IDS['강남'], 'trip_id': '2-2203'}]
+        current = DAY.replace(hour=7, minute=31)
+        delay = {'line': '3호선', 'train_no': '3003', 'station_name': '대곡', 'direction': '1', 'destination': '교대',
+                 'observed_at': current.isoformat(), 'scheduled_at': DAY.replace(hour=7, minute=26).isoformat(),
+                 'match_status': 'matched_observation_interval', 'delay_seconds': 300}
+        payload = {'legs': legs, 'service_date': '2026-11-17', 'transfer_extra_minutes': 0, 'boarding_seconds': 0,
+                   'transfer_overrides': {f"{IDS['교대']}:3:2": 120}}
+        feed = {'available': True, 'source': 'kafka_redis', 'delays': [delay]}
+        result = track_route(payload, current, runs, feed)
+        self.assertEqual(self.numbers(result), ['3003', '2207'])
+        detour = result['detour']
+        self.assertEqual((detour['leg_index'], detour['lines'], detour['arrive_at'][11:16]), (1, ['3', 'SD'], '08:36'))
+        self.assertEqual(detour['saved_minutes'], 6)
+        # 그 길로 바꿔 보내면 그대로 따라가고, 더 빠른 길이 없으니 다시 권하지 않는다
+        switched = track_route({**payload, 'legs': [legs[0]] + detour['legs']}, current, runs, feed)
+        self.assertEqual(self.numbers(switched), ['3003', '3009', 'D101'])
+        self.assertIsNone(switched['detour'])
+
+    def test_on_time_has_no_detour(self):
+        self.assertIsNone(track()['detour'])
+
 
 if __name__ == '__main__':
     unittest.main()

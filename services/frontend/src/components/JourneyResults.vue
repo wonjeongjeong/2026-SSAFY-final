@@ -9,7 +9,7 @@ const props = defineProps({
   // detailTrip: 자세한 내용에 보일 경로 (이전차·다음차로 옮겼으면 그 열차). shift: { offset, departed }
   detailTrip: Object, shift: Object, shiftBusy: Boolean, shiftError: String, timeMode: { type: String, default: 'arrive' },
 });
-const emit = defineEmits(['select-category', 'select-trip', 'refresh', 'close', 'shift', 'pick-transfer']);
+const emit = defineEmits(['select-category', 'select-trip', 'refresh', 'close', 'shift', 'pick-transfer', 'take-detour']);
 // 탭 순서 = 화면 순서. 출발 시각 기준에는 목표 도착이 없어 '가장 늦게 출발'·'추천 (5분 여유)' 탭을 두지 않는다
 const labels = computed(() => (props.timeMode === 'depart'
   ? { fastest: '가장 빨리 도착', fewest: '환승 적게' }
@@ -105,7 +105,9 @@ function chooseTrip(key) {
 const trackChange = computed(() => (props.track?.trip && props.plannedArrival
   ? Math.ceil(props.track.trip.arrive_ts / 60) - Math.ceil(Date.parse(props.plannedArrival) / 60_000) : 0));
 const transferAt = (index) => props.track?.transfers?.find((item) => item.leg_index === index) || null;
-const optionLabel = (option, missed) => ({ earlier: '한 대 앞', planned: missed ? '바뀐 열차' : '예정', later: '놓치면' })[option.role];
+const optionLabel = (option) => ({ earlier: '이전 열차', planned: '예정', later: '다음 열차' })[option.role];
+// 환승이 밀렸을 때 그 환승역부터 더 빠른 다른 노선 (서버가 2분 이상 빠를 때만 준다)
+const detourAt = (index) => (props.track?.detour?.leg_index === index ? props.track.detour : null);
 // 지금 달리는 열차가 1분 이상 늦거나 빠를 때만 (실시간으로 확인된 구간)
 function legDelay(leg) {
   if (!props.track?.live_legs?.[leg.index]) return '';
@@ -159,10 +161,12 @@ function legDelay(leg) {
                 <!-- 실제로 탄 열차를 누르면 그 열차로 뒤 구간·도착을 다시 계산한다 -->
                 <div class="transfer-options" role="group" :aria-label="`${stationName(transferAt(leg.index).station)}에서 탈 열차`">
                   <button v-for="option in transferAt(leg.index).options" :key="option.trip_id" type="button" :aria-pressed="option.role === 'planned'" @click="emit('pick-transfer', leg.index, option.trip_id)">
-                    <em>{{ optionLabel(option, transferAt(leg.index).missed) }}</em><span>{{ time(option.board_at) }} 탑승 → {{ option.arrive_at ? `${arrival(option.arrive_at)} 도착` : '이후 열차 없음' }}</span>
-                    <small v-if="option.tight">빠듯해요 · 걷기만 하면 {{ Math.max(0, Math.floor(option.margin_seconds / 60)) }}분 남음</small>
+                    <em>{{ optionLabel(option) }}</em><span>{{ time(option.board_at) }} 탑승 → {{ option.arrive_at ? `${arrival(option.arrive_at)} 도착` : '이후 열차 없음' }}</span>
                   </button>
                 </div>
+                <button v-if="detourAt(leg.index)" type="button" class="transfer-detour" @click="emit('take-detour', detourAt(leg.index))">
+                  다른 길이 {{ detourAt(leg.index).saved_minutes }}분 빨라요 · {{ detourAt(leg.index).lines.map(lineName).join(' → ') }} ({{ arrival(detourAt(leg.index).arrive_at) }} 도착) ›
+                </button>
               </template></div></div>
             <article class="ride-event" :style="{ '--ride-color': lineColor(leg.line_id) }"><div class="ride-time">{{ time(leg.board_at) }}<span>{{ arrival(leg.arrive_at) }}</span></div><div class="ride-content"><div><b class="line-dot" :style="{ background: lineColor(leg.line_id), color: lineText(leg.line_id) }">{{ lineBadge(leg.line_id) }}</b><strong>{{ lineName(leg.line_id) }}</strong><span class="train-type">{{ leg.express ? '급행' : '일반' }}<template v-if="leg.live_train_no"> · {{ leg.live_train_no }}</template></span></div><h4>{{ stationName(leg.origin) }} → {{ stationName(leg.destination) }}</h4><p>{{ leg.direction_label }}</p><p v-if="legDelay(leg)" class="leg-delay">{{ legDelay(leg) }}</p><p v-if="upcomingFor(leg)" class="upcoming-trains">곧 오는 열차: <template v-for="(train, n) in upcomingFor(leg)" :key="train.key"><span v-if="n"> · </span><b>{{ train.minutes ? `${train.minutes}분 후` : '곧 도착' }}</b> ({{ train.destination }}행)</template></p><details class="stop-list"><summary>{{ leg.stop_stations.length - 1 }}개 역 이동 · 정차역 보기</summary><ol><li v-for="(station, n) in leg.stop_stations" :key="`${station}-${n}`"><span>{{ leg.stop_times ? (n ? arrival(leg.stop_times[n]) : time(leg.stop_times[n])) : '' }}</span>{{ stationName(station) }}</li></ol></details></div></article>
           </template>

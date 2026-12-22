@@ -10,12 +10,15 @@ track_route (실시간 따라가기): 경로에 들어 있는 바로 그 열차�
     planned - 지금 경로의 환승 열차 (놓치게 되면 다음 열차로 바뀌고 missed)
     later   - 놓치면 탈 다음 열차
   사용자가 실제로 탄 열차를 고르면(picked) 걷기만 맞아도 그 열차를 그대로 쓰고, 그 뒤 구간을 다시 잇는다.
+  환승이 밀렸으면(놓쳤거나 더 늦은 열차를 골랐으면) 그 환승역부터 목적지까지 길을 다시 찾아, 다른 노선이
+  DETOUR_MIN_SECONDS 이상 빠를 때만 detour로 알려준다. 사용자가 고르면 화면이 그 환승역부터 경로를 바꿔 다시 보낸다.
 """
 from collections import defaultdict
 from datetime import datetime, timedelta
 import math
 
 from journey_search import Search, leg
+from raptor import RaptorSearch
 from planner import KST, integer, timestamp
 from prediction import apply_live
 from timetable_data import LINES, STATIONS, base_runs
@@ -25,6 +28,7 @@ from live_data import live_snapshot, history_days_between
 WINDOW = 3 * 3600   # 기준 열차 앞뒤로 이 범위의 열차만 본다
 MAX_LEGS = 6
 LIVE_BASIS = {'live_position', 'live_eta', 'live_projection'}
+DETOUR_MIN_SECONDS = 120   # 다른 길이 이만큼은 빨라야 알려준다
 
 
 def stop_pair(run, origin, destination, ready=-math.inf):
@@ -193,6 +197,7 @@ def track_route(payload, now=None, runs=None, feed=None):
     run = next(r for r in by_line[(base['line'], base['direction'])] if r['id'] == base['id'])
     chosen = [leg(run, *pair)]
     transfers = []
+    pushed = None   # 처음으로 밀린 환승 구간 번호 (다른 길 찾기 시작점)
     for k in range(1, len(legs)):
         previous, item = chosen[-1], legs[k]
         rule = transfer(policy, legs[k - 1], item)
@@ -204,8 +209,9 @@ def track_route(payload, now=None, runs=None, feed=None):
         missed = False
         if item['trip_id'] and (index is None or found[index][0] < (loose if item['picked'] else strict)):
             index, missed = None, True   # 지연으로 그 열차를 탈 수 없게 됨 → 탈 수 있는 다음 열차
+        first = next((n for n, c in enumerate(found) if c[0] >= strict), None)
         if index is None:
-            index = next((n for n, c in enumerate(found) if c[0] >= strict), None)
+            index = first
         if index is None:
             return {'as_of': now.isoformat(), 'trip': None, 'live': live_info(feed),
                     'reason': f"{STATIONS[item['origin']]['name']}에서 이어 탈 열차가 없어요."}
@@ -223,11 +229,35 @@ def track_route(payload, now=None, runs=None, feed=None):
                                 'arrive_at': datetime.fromtimestamp(rest[-1]['arrive_ts'], KST).isoformat() if rest else None,
                                 'tight': departure < strict, 'margin_seconds': round(departure - loose)})
             transfers.append({'leg_index': k, 'station': item['origin'], 'missed': missed, 'options': options})
+            if pushed is None and (missed or index > first) and found[index][0] >= now.timestamp():
+                pushed = k
         _, _, run, (i, j) = found[index]
         chosen.append(leg(run, i, j))
     trip = summary(chosen, policy, now, deadline)
     return {'as_of': now.isoformat(), 'trip': trip, 'transfers': transfers, 'live': live_info(feed),
+            'detour': pushed and detour(by_line, legs, chosen, pushed, policy, now, deadline),
             'live_legs': [l['basis'] in LIVE_BASIS or l['board_basis'] in LIVE_BASIS for l in trip['legs']]}
+
+
+def detour(by_line, legs, chosen, k, policy, now, deadline):
+    """k번째 환승역에 내린 시각부터 목적지까지 가장 빨리 가는 길. 지금 길보다 DETOUR_MIN_SECONDS 이상 빠르고
+    노선이 다를 때만 돌려준다. 한계: 타고 온 열차에 그대로 남아 더 가는 길은 보지 않는다(환승으로만 본다)."""
+    arrival, previous = chosen[k - 1]['arrive_ts'], legs[k - 1]
+    runs = [run for values in by_line.values() for run in values]
+    search = RaptorSearch(runs, policy, arrival, arrival + WINDOW)
+    journeys = search._journeys(legs[k]['origin'], legs[-1]['destination'], False, 0, previous['line'], previous['direction'])
+    if not journeys:
+        return None
+    best = min(journeys, key=lambda found: (found[-1]['arrive_ts'], len(found)))
+    saved = chosen[-1]['arrive_ts'] - best[-1]['arrive_ts']
+    same = [(l['line'], l['origin'], l['destination']) for l in legs[k:]]
+    if saved < DETOUR_MIN_SECONDS or [(l['line_id'], l['origin'], l['destination']) for l in best] == same:
+        return None
+    trip = summary(chosen[:k] + best, policy, now, deadline)
+    return {'leg_index': k, 'station': legs[k]['origin'], 'saved_minutes': math.floor(saved / 60),
+            'arrive_at': trip['arrive_at'], 'lines': [l['line_id'] for l in trip['legs'][k:]],
+            'legs': [{'line_id': l['line_id'], 'direction': l['direction'], 'origin': l['origin'],
+                      'destination': l['destination'], 'trip_id': l['trip_id']} for l in trip['legs'][k:]]}
 
 
 def live_info(feed):
