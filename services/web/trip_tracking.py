@@ -79,7 +79,7 @@ def update_trip(payload, now=None):
                      current_leg['arrive_at'] if end['station'] == destination else None)
     if current_leg['basis'] in {'live_projection', 'live_eta', 'live_position'}:
         confidence = '현재 열차 실시간 지연 반영'
-    elif current_leg['basis'] in {'historical_average','historical_projection'}:
+    elif current_leg['basis'] in {'historical_average','historical_projection','follow_previous'}:
         confidence = '과거 지연 평균 + 시간표 기준'
     else:
         confidence = '시간표 기준'

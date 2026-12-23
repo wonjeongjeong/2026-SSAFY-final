@@ -51,3 +51,50 @@ class MinutePredictionTests(unittest.TestCase):
         url=snapshot_endpoint('http://localhost:8787/snapshot?test=1',('MON','TUE'))
         self.assertIn('history_days=MON%2CTUE',url)
         self.assertIn('test=1',url)
+
+
+class KeepOrderTests(unittest.TestCase):
+    def history(self,minute,delay):
+        return {'line':'2','station_name':'역삼','direction':'1','dow':'MON','hour':'08','minute':f'{minute:02d}',
+                'samples':4,'delay_seconds':delay}
+
+    def test_unverified_train_does_not_overtake_the_train_ahead(self):
+        # 앞 열차(05분)는 평소 지연 10분 → 15:00, 뒤 열차(08분)는 지연 기록 없음 → 08:00이면 앞지름
+        feed={'available':False,'historical_delays':[self.history(5,600)]}
+        values,stats=apply_live([train('a',5),train('b',8)],feed,datetime.fromtimestamp(stamp(0),KST))
+        first,second=(r['stops'][0] for r in values)
+        self.assertEqual(second['arrival']-first['arrival'],120)
+        self.assertEqual(second['basis'],'follow_previous')
+        self.assertEqual(stats['follow_shifted'],1)
+
+    def test_short_scheduled_gap_is_kept(self):
+        feed={'available':False,'historical_delays':[self.history(5,600)]}
+        values,_=apply_live([train('a',5),train('b',6)],feed,datetime.fromtimestamp(stamp(0),KST))
+        first,second=(r['stops'][0] for r in values)
+        self.assertEqual(second['arrival']-first['arrival'],60)
+
+    def test_express_and_local_are_separate(self):
+        express=train('b',8);express['express']=True
+        feed={'available':False,'historical_delays':[self.history(5,600)]}
+        values,_=apply_live([train('a',5),express],feed,datetime.fromtimestamp(stamp(0),KST))
+        self.assertEqual(values[1]['stops'][0]['arrival'],stamp(8))
+
+    def test_train_ahead_is_not_later_than_live_train_behind(self):
+        # 사당 사례: 앞 열차(05분)는 평소 지연 10분 → 15:00, 뒤 열차(08분)는 실시간 +2분 → 10:00
+        now=datetime.fromtimestamp(stamp(10),KST)
+        feed={'available':True,'historical_delays':[self.history(5,600)],
+              'delays':[{'match_status':'matched_observation_interval','delay_seconds':120,'line':'2호선',
+                         'station_name':'역삼','observed_at':datetime.fromtimestamp(stamp(10),KST).isoformat(),
+                         'direction':'1','train_no':'b','destination':'','scheduled_at':datetime.fromtimestamp(stamp(8),KST).isoformat()}]}
+        values,_=apply_live([train('a',5),train('b',8)],feed,now)
+        first,second=(r['stops'][0] for r in values)
+        self.assertTrue(second['basis'].startswith('live_'))
+        self.assertEqual(second['arrival'],stamp(10))
+        self.assertEqual(first['arrival'],stamp(8))   # 10:00 − 시간표 간격 3분(2분 넘으면 2분) → 08:00
+        self.assertGreaterEqual(first['arrival'],first['scheduled_arrival'])
+
+    def test_nothing_changes_when_order_is_already_fine(self):
+        feed={'available':False,'historical_delays':[self.history(5,30)]}
+        values,stats=apply_live([train('a',5),train('b',8)],feed,datetime.fromtimestamp(stamp(0),KST))
+        self.assertEqual(stats['follow_shifted'],0)
+        self.assertEqual([r['stops'][0]['delay_seconds'] for r in values],[30,0])

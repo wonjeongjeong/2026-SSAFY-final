@@ -259,6 +259,6 @@ class Search:
             'slack_minutes':math.floor((self.deadline-last['arrive_ts'])/60),
             'station_count':sum(len(l['stop_stations'])-1 for l in legs),
             'live_legs':sum(l['basis'] in {'live_position','live_eta','live_projection'} or l['board_basis'] in {'live_position','live_eta','live_projection'} for l in legs),
-            'historical_legs':sum(l['basis'] in {'historical_average','historical_projection'} or l['board_basis'] in {'historical_average','historical_projection'} for l in legs),
+            'historical_legs':sum(l['basis'] in {'historical_average','historical_projection','follow_previous'} or l['board_basis'] in {'historical_average','historical_projection','follow_previous'} for l in legs),
             'route_key':signature(legs),'skip_trains':self.skip,
             'crowding_basis':'user_scenario','access_minutes':0}

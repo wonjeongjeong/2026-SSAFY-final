@@ -250,5 +250,68 @@ def apply_live(runs,feed,now):
                 basis=('live_position' if values[i].get('position') else 'live_eta') if i in values and abs(arrival-values[i]['predicted'])<1 else 'live_projection',
                 delay_seconds=round(arrival-stop['scheduled_arrival']),observed_at=datetime.fromtimestamp(anchor['observed'],KST).isoformat())
             previous_departure=departure
+    stats['follow_shifted']=keep_order(copies)
     stats['passed_boardings']=close_passed_boardings(copies,index,feed,now_ts,anchors)
     return copies,stats
+
+
+# 같은 선로의 뒤 열차는 앞 열차보다 적어도 이만큼(시간표 간격이 더 짧으면 그만큼) 뒤에 온다 (station_timetable.keep_order와 같은 규칙)
+FOLLOW_SECONDS=120
+
+
+def is_live(stop):
+    return str(stop.get('basis') or '').startswith('live_')
+
+
+def keep_order(copies):
+    """같은 노선·방향·역에서 열차 순서가 뒤집히지 않게 한다. 실시간으로 확인한 열차는 그대로 두고, 확인 안 된 열차만 맞춘다.
+
+    - 앞 열차보다 늦게: 12/22 강남 17:27 열차 실시간 +14분 = 17:41인데 17:32 열차는 평소 지연만 더해 17:39 (뒤 열차가 앞지름)
+    - 뒤의 실시간 열차보다 일찍: 12/23 사당 4호선 18:06 열차가 평소 지연만 더해 18:49인데 뒤 18:09 실시간 열차는 18:43
+      (시간표 시각보다 이르게는 당기지 않는다)
+    같은 선로 = 같은 역·같은 앞뒤 역. 간격은 FOLLOW_SECONDS, 시간표 간격이 더 짧으면 그만큼. 급행은 완행을 앞지를 수 있어 따로 잇는다.
+    모든 정차를 시간표 도착 순서로 훑으므로 앞 열차와 같은 열차의 앞 역 값은 항상 먼저 확정된다.
+    돌려주는 값 = 시각이 바뀐 열차 수.
+    """
+    events=[]
+    for run in copies:
+        for i,stop in enumerate(run['stops']):
+            events.append((stop['scheduled_arrival'],stop['scheduled_departure'],i,run))
+    events.sort(key=lambda e:(e[0],e[1],e[2]))
+    # 같은 선로 = 같은 역 + 같은 앞·뒤 역 (2호선 성수: 본선과 성수지선이 한 역을 다른 선로로 쓴다)
+    def key_of(run,i):
+        stops=run['stops']
+        return (run['line'],run['direction'],bool(run.get('express')),stops[i]['station'],
+                stops[i-1]['station'] if i else None,stops[i+1]['station'] if i+1<len(stops) else None)
+    behind={}   # id(stop) -> 같은 역 뒤에 오는 가장 가까운 실시간 열차의 정차
+    following={}
+    for _,_,i,run in reversed(events):
+        stop=run['stops'][i];key=key_of(run,i)
+        if following.get(key) is not None: behind[id(stop)]=following[key]
+        if is_live(stop): following[key]=stop
+    last={};changed=set()
+    def move(run,stop,delta,basis=None):
+        stop['arrival']+=delta;stop['departure']+=delta
+        if basis: stop['basis']=basis
+        changed.add(run['id'])
+    for _,_,i,run in events:
+        stop=run['stops'][i];key=key_of(run,i)
+        previous=last.get(key);last[key]=stop
+        if is_live(stop): continue
+        before=run['stops'][i-1] if i else None
+        later=behind.get(id(stop))
+        if later is not None:
+            gap=min(FOLLOW_SECONDS,max(0,later['scheduled_arrival']-stop['scheduled_arrival']))
+            floor=max(stop['scheduled_arrival'],before['departure']+1 if before else stop['scheduled_arrival'])
+            pull=stop['arrival']-max(floor,later['arrival']-gap)
+            if pull>0: move(run,stop,-pull)
+        if before is not None and stop['arrival']<before['departure']:
+            move(run,stop,before['departure']+1-stop['arrival'],'follow_previous')
+        if previous is None: continue
+        gap=min(FOLLOW_SECONDS,max(0,stop['scheduled_arrival']-previous['scheduled_arrival']))
+        push=max(previous['arrival']-stop['arrival']+gap,previous['departure']-stop['departure']+gap)
+        if push>0: move(run,stop,push,'follow_previous')
+    for run in copies:
+        if run['id'] in changed:
+            for stop in run['stops']: stop['delay_seconds']=round(stop['arrival']-stop['scheduled_arrival'])
+    return len(changed)
