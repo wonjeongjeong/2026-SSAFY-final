@@ -17,7 +17,9 @@ LINE_ORDER = {line: i for i, line in enumerate(LINES)}
 BASIS_LABEL = {'live_eta': '실시간', 'live_position': '실시간', 'live_projection': '실시간',
                'historical_average': '평소 지연 반영', 'historical_projection': '앞 구간 지연 반영', 'timetable': '시간표',
                'follow_previous': '앞 열차 지연 반영'}
-FOLLOW_SECONDS = 120  # 같은 선로의 뒤 열차는 앞 열차보다 적어도 이만큼(시간표 간격이 더 짧으면 그만큼) 뒤에 온다
+# 같은 선로의 뒤 열차는 앞 열차보다 적어도 이만큼(시간표 간격이 더 짧으면 그만큼) 뒤에 온다 (prediction.keep_order와 같은 값).
+# 12/23 08:56 예측을 실제 도착과 비교: 간격 2분이면 고친 정차의 차이 중앙값 96→114초로 나빠지고, 0초(앞 열차보다 먼저만 안 오게)면 109→82초로 좋아짐
+FOLLOW_SECONDS = 0
 
 
 def keep_order(trains):

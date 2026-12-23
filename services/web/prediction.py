@@ -255,8 +255,9 @@ def apply_live(runs,feed,now):
     return copies,stats
 
 
-# 같은 선로의 뒤 열차는 앞 열차보다 적어도 이만큼(시간표 간격이 더 짧으면 그만큼) 뒤에 온다 (station_timetable.keep_order와 같은 규칙)
-FOLLOW_SECONDS=120
+# 같은 선로의 뒤 열차는 앞 열차보다 적어도 이만큼 뒤에 온다 (station_timetable.keep_order와 같은 값).
+# 12/23 08:56 예측을 실제 도착과 비교: 간격 2분이면 고친 정차의 차이 중앙값 96→114초로 나빠지고, 0초(앞 열차보다 먼저만 안 오게)면 109→82초로 좋아짐
+FOLLOW_SECONDS=0
 
 
 def is_live(stop):

@@ -63,13 +63,15 @@ class KeepOrderTests(unittest.TestCase):
         feed={'available':False,'historical_delays':[self.history(5,600)]}
         values,stats=apply_live([train('a',5),train('b',8)],feed,datetime.fromtimestamp(stamp(0),KST))
         first,second=(r['stops'][0] for r in values)
-        self.assertEqual(second['arrival']-first['arrival'],120)
+        self.assertEqual(second['arrival'],first['arrival'])   # 앞 열차보다 먼저 오지 않게 (FOLLOW_SECONDS=0)
         self.assertEqual(second['basis'],'follow_previous')
         self.assertEqual(stats['follow_shifted'],1)
 
-    def test_short_scheduled_gap_is_kept(self):
+    def test_follow_gap_is_capped_by_scheduled_gap(self):
+        from unittest import mock
         feed={'available':False,'historical_delays':[self.history(5,600)]}
-        values,_=apply_live([train('a',5),train('b',6)],feed,datetime.fromtimestamp(stamp(0),KST))
+        with mock.patch('prediction.FOLLOW_SECONDS',120):
+            values,_=apply_live([train('a',5),train('b',6)],feed,datetime.fromtimestamp(stamp(0),KST))
         first,second=(r['stops'][0] for r in values)
         self.assertEqual(second['arrival']-first['arrival'],60)
 
@@ -90,7 +92,7 @@ class KeepOrderTests(unittest.TestCase):
         first,second=(r['stops'][0] for r in values)
         self.assertTrue(second['basis'].startswith('live_'))
         self.assertEqual(second['arrival'],stamp(10))
-        self.assertEqual(first['arrival'],stamp(8))   # 10:00 − 시간표 간격 3분(2분 넘으면 2분) → 08:00
+        self.assertEqual(first['arrival'],stamp(10))   # 뒤 실시간 열차(10:00)보다 늦지 않게
         self.assertGreaterEqual(first['arrival'],first['scheduled_arrival'])
 
     def test_nothing_changes_when_order_is_already_fine(self):
