@@ -102,7 +102,12 @@ def recommend(payload,now=None,runs=None,feed=None):
     for result in earliest+latest+safe:
         # 출발 기준에는 목표 도착이 없어 '몇 분 일찍 도착'을 계산하지 않는다
         result['slack_minutes']=math.floor((deadline.timestamp()-result['arrive_ts'])/60) if deadline else None
-    low_transfer=min(earliest,key=lambda x:(x['transfers'],x['arrive_ts']),default=None)
+    # '환승 적게': 도착 기준은 '추천 (N분 여유)' 경로들 중 환승이 가장 적고 늦게 출발하는 것(12/23 사용자 결정),
+    # 출발 기준은 '가장 빨리 도착' 경로들 중 환승이 가장 적고 빨리 도착하는 것. 목표를 못 맞추면 빠른 경로에서 고른다
+    if deadline and (safe or latest):
+        low_transfer=min(safe or latest,key=lambda x:(x['transfers'],-x['board_ts']),default=None)
+    else:
+        low_transfer=min(earliest,key=lambda x:(x['transfers'],x['arrive_ts']),default=None)
     # 환승마다 '이전 열차·예정·다음 열차' 칸을 결과에 같이 담는다 (실시간 따라가기 결과를 기다리지 않고 바로 보이게)
     from route_shift import group_runs,planned_transfers
     by_line=group_runs(predicted)

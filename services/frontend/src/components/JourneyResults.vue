@@ -13,10 +13,12 @@ const props = defineProps({
   detailTrip: Object, shift: Object, shiftBusy: Boolean, shiftError: String, timeMode: { type: String, default: 'arrive' },
 });
 const emit = defineEmits(['select-category', 'select-trip', 'refresh', 'close', 'shift', 'pick-transfer', 'take-detour']);
-// 탭 순서 = 화면 순서. 출발 시각 기준에는 목표 도착이 없어 '가장 늦게 출발'·'추천 (5분 여유)' 탭을 두지 않는다
-const labels = computed(() => (props.timeMode === 'depart'
+// 탭 순서 = 화면 순서 (12/23 사용자 결정). 출발 기준: 가장 빨리 도착 · 환승 적게.
+// 도착 기준: 가장 늦게 출발 · 추천 (N분 여유) · 환승 적게 ('가장 빨리 도착'은 출발 기준 검색과 같아 뺀다).
+// 목표 시각을 맞추는 경로가 없으면(unreachable) 빈 탭 대신 '가장 빨리 도착'을 보인다
+const labels = computed(() => (props.timeMode === 'depart' || props.result?.status === 'unreachable'
   ? { fastest: '가장 빨리 도착', fewest: '환승 적게' }
-  : { latest: '가장 늦게 출발', fastest: '가장 빨리 도착', recommended: `추천 (${props.result?.safety_minutes ?? 5}분 여유)`, fewest: '환승 적게' }));
+  : { latest: '가장 늦게 출발', recommended: `추천 (${props.result?.safety_minutes ?? 5}분 여유)`, fewest: '환승 적게' }));
 const late = computed(() => ['latest', 'recommended'].includes(props.category));
 const selectedTrip = computed(() => props.detailTrip || props.routes.find((trip) => trip.route_key === props.selectedKey) || null);
 // 같은 열차가 번호만 바꿔 이어 달리는 곳(환승 basis 'same_train': 6호선 응암, 2호선 성수)은 화면에서 한 구간으로 합친다.

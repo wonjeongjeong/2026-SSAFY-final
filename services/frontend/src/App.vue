@@ -60,10 +60,14 @@ const routes = computed(() => {
   const result = state.result;
   if (!result) return [];
   if (state.category !== 'fewest') return result.routes?.[state.category] || [];
+  // '환승 적게' 후보: 도착 기준은 '추천 (N분 여유)' 경로들(없으면 가장 늦게 출발), 출발 기준·목표를 못 맞추면 가장 빨리 도착 경로들.
+  // 같은 환승 수면 도착 기준은 늦게 출발하는 순, 출발 기준은 빨리 도착하는 순 (서버 planner의 fewer_transfers와 같은 규칙)
+  const late = result.time_mode !== 'depart' && (result.routes?.recommended?.length || result.routes?.latest?.length);
+  const pool = late ? (result.routes.recommended?.length ? result.routes.recommended : result.routes.latest) : (result.routes?.fastest || []);
   // 서버는 fewer_transfers를 경로 하나(객체)로 보낸다: 목록으로 펼치면 'is not iterable' 오류
-  return [...(result.routes?.fastest || []), ...(result.fewer_transfers ? [result.fewer_transfers] : [])]
+  return [...pool, ...(result.fewer_transfers ? [result.fewer_transfers] : [])]
     .filter((trip, index, list) => list.findIndex((item) => item.route_key === trip.route_key) === index)
-    .sort((a, b) => a.transfers - b.transfers || a.arrive_ts - b.arrive_ts);
+    .sort((a, b) => a.transfers - b.transfers || (late ? b.board_ts - a.board_ts : a.arrive_ts - b.arrive_ts));
 });
 const baseTrip = computed(() => routes.value.find((trip) => trip.route_key === state.selectedKey) || null);
 // 이전차·다음차로 옮겼으면 그 열차를 자세한 내용·노선도·이동 시작에 쓴다

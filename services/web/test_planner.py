@@ -122,6 +122,17 @@ class PlannerTests(unittest.TestCase):
         self.assertIsNone(r['latest'])
         self.assertIsNotNone(r['earliest'])
 
+    def test_fewer_transfers_comes_from_recommended_or_fastest_by_mode(self):
+        # 도착 기준: '추천 (N분 여유)' 경로들 중에서, 출발 기준: '가장 빨리 도착' 경로들 중에서 (12/23)
+        r=self.result()
+        self.assertIn(r['fewer_transfers']['route_key'],[p['route_key'] for p in r['routes']['recommended']])
+        self.assertEqual(r['fewer_transfers']['transfers'],min(p['transfers'] for p in r['routes']['recommended']))
+        r=self.result(time_mode='depart',depart_at=DAY.replace(hour=7,minute=20).isoformat())
+        self.assertIn(r['fewer_transfers']['route_key'],[p['route_key'] for p in r['routes']['fastest']])
+        # 목표를 못 맞추면 빠른 경로에서 고른다
+        r=self.result(deadline=DAY.replace(hour=8,minute=0).isoformat())
+        self.assertIn(r['fewer_transfers']['route_key'],[p['route_key'] for p in r['routes']['fastest']])
+
     def test_no_timetable_never_fabricates_departures(self):
         self.runs=[]
         r=self.result();self.assertEqual(r['status'],'no_data');self.assertIsNone(r['earliest'])
